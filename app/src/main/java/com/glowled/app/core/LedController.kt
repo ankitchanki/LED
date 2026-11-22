@@ -81,11 +81,10 @@ object LedController {
     /** Set when an AOD session ended (timeout / user) so we don't relight for the same notifications. */
     private var suppressed = false
     private var ourWakeUntil = 0L
-    private var initialized = false
+    private val initialized = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun init(context: Context) {
-        if (initialized) return
-        initialized = true
+        if (!initialized.compareAndSet(false, true)) return
         app = context.applicationContext
         prefs = Prefs(app)
         colors = ColorResolver(app, prefs)
@@ -99,6 +98,7 @@ object LedController {
         }
         ContextCompat.registerReceiver(app, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         syncBatteryWatch()
+        syncCpuWatch()
         watchDisplayState()
         prefs.sp.registerOnSharedPreferenceChangeListener(prefListener)
         // The job service can be missing or over its limit on some builds; updates are optional.
@@ -109,6 +109,7 @@ object LedController {
     private val prefsChanged = Runnable {
         NotifyListenerService.instance?.rebuild()
         syncBatteryWatch()
+        syncCpuWatch()
         refreshAll()
     }
     private val prefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -120,7 +121,13 @@ object LedController {
 
     fun addListener(l: () -> Unit) = listeners.add(l)
     fun removeListener(l: () -> Unit) = listeners.remove(l)
-    private fun notifyListeners() = listeners.forEach { it() }
+    private fun notifyListeners() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            listeners.forEach { it() }
+        } else {
+            main.post { listeners.forEach { it() } }
+        }
+    }
 
     fun refreshAll() {
         notifyListeners()
@@ -143,6 +150,9 @@ object LedController {
         main.postDelayed({ if (NotificationStore.remove(key)) onNotificationsChanged(false) }, 60_000)
     }
 
+    private var pendingDropletColor: Int? = null
+    private var pendingDropletUntil = 0L
+
     fun onNotificationsChanged(newPost: Boolean) = main.post {
         if (newPost) {
             suppressed = false
@@ -152,12 +162,24 @@ object LedController {
         if (NotificationStore.isEmpty()) {
             cancelPulse()
             disarmMotion()
+            pendingDropletColor = null
         } else if (newPost && !isInteractive() && prefs.aodOnNew) {
             startAod(pulse = false)
         }
         updateOverlay()
         if (newPost && prefs.droplet && isInteractive() && !aodVisible) {
-            NotificationStore.apps().firstOrNull()?.let { OverlayHost.droplet(it.color) }
+            val app = NotificationStore.apps().firstOrNull()
+            if (app != null) {
+                DebugLog.add("Droplet triggered for ${app.pkg}")
+                OverlayHost.droplet(app.color)
+                // If overlay wasn't ready (e.g. app in foreground), retry shortly when it appears.
+                pendingDropletColor = app.color
+                pendingDropletUntil = SystemClock.uptimeMillis() + 6000
+            } else {
+                DebugLog.add("Droplet skipped: no app")
+            }
+        } else if (newPost) {
+            DebugLog.add("Droplet skipped: droplet=${prefs.droplet} interactive=${isInteractive()} aod=$aodVisible")
         }
     }
 
@@ -166,6 +188,10 @@ object LedController {
             when (i.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     OverlayHost.hide()
+                    syncCpuWatch()
+                    if (plugged && prefs.chargeLed && prefs.chargeAod && prefs.chargeTimeoutAodSec > 0) {
+                        chargeAodUntil = SystemClock.uptimeMillis() + prefs.chargeTimeoutAodSec * 1000L
+                    }
                     when {
                         aodVisible -> DebugLog.add("Screen OFF while the light is showing")
                         !prefs.aodOnScreenOff -> DebugLog.add("Screen off (show-on-screen-off is disabled)")
@@ -187,6 +213,7 @@ object LedController {
                         cancelPulse()
                         disarmMotion()
                     }
+                    syncCpuWatch()
                     updateOverlay()
                 }
                 Intent.ACTION_USER_PRESENT -> {
@@ -197,13 +224,23 @@ object LedController {
                         NotificationStore.markAllSeen()
                         notifyListeners()
                     }
+                    syncCpuWatch()
                     updateOverlay()
                 }
                 Intent.ACTION_CONFIGURATION_CHANGED -> updateOverlay()
                 Intent.ACTION_POWER_CONNECTED -> {
-                    // Show the charging ring for a moment even over the notification light.
-                    chargeFlashUntil = SystemClock.uptimeMillis() + CHARGE_FLASH_MS
-                    main.postDelayed({ updateOverlay(); notifyListeners() }, CHARGE_FLASH_MS + 50)
+                    val now = SystemClock.uptimeMillis()
+                    chargeFlashUntil = now + CHARGE_FLASH_MS
+                    chargeScreenOnUntil = if (prefs.chargeTimeoutOnSec > 0) now + prefs.chargeTimeoutOnSec * 1000L else Long.MAX_VALUE
+                    chargeAodUntil = if (prefs.chargeTimeoutAodSec > 0) now + prefs.chargeTimeoutAodSec * 1000L else Long.MAX_VALUE
+                    main.removeCallbacks(chargeTimeoutTask)
+                    val next = listOfNotNull(
+                        chargeScreenOnUntil.takeIf { it > now && it < Long.MAX_VALUE },
+                        chargeAodUntil.takeIf { it > now && it < Long.MAX_VALUE },
+                    ).minOrNull()
+                    if (next != null) {
+                        main.postDelayed(chargeTimeoutTask, (next - now) + 50)
+                    }
                     syncBatteryWatch(pluggedHint = true)
                     updateOverlay()
                     notifyListeners()
@@ -211,6 +248,10 @@ object LedController {
                 }
                 Intent.ACTION_POWER_DISCONNECTED -> {
                     DebugLog.add("Charger disconnected, ${state()}")
+                    main.removeCallbacks(chargeTimeoutTask)
+                    chargeFlashUntil = 0L
+                    chargeScreenOnUntil = 0L
+                    chargeAodUntil = 0L
                     syncBatteryWatch(pluggedHint = false)
                     updateOverlay()
                     notifyListeners()
@@ -239,7 +280,7 @@ object LedController {
     fun canLaunchFromBackground(): Boolean =
         LedAccessibilityService.instance != null || Settings.canDrawOverlays(app)
 
-    fun startAod(pulse: Boolean, preview: Boolean = false, durationOverrideSec: Int = 0) {
+    fun startAod(pulse: Boolean, preview: Boolean = false, durationOverrideSec: Int = -1) {
         if (!preview) {
             if (!prefs.enabled) return DebugLog.add("Skipped: Glow LED is off")
             if (!prefs.aodEnabled) return DebugLog.add("Skipped: screen-off light is off")
@@ -248,7 +289,8 @@ object LedController {
             PowerGuard.blockReason(app, prefs)?.let { return DebugLog.add("Skipped: $it") }
         }
         val duration = when {
-            durationOverrideSec > 0 -> durationOverrideSec
+            durationOverrideSec >= 0 -> durationOverrideSec
+            NotificationStore.isEmpty() && prefs.chargeLed && plugged && prefs.chargeAod -> prefs.chargeTimeoutAodSec
             pulse -> prefs.pulseDurationSec
             else -> prefs.aodTimeoutSec
         }
@@ -266,10 +308,10 @@ object LedController {
             // HyperOS/MIUI draw their lock screen over the lock-screen window for a moment when the
             // display wakes (a bright flash before the black screen), so use the overlay there.
             else -> !canLaunchFromBackground() || OemHelper.isXiaomi || OemHelper.miuiLockScreenAllowed(app) == false ||
-                prefs.sp.getBoolean(PREF_WINDOW_BLOCKED, false)
+                prefs.deviceSp.getBoolean(PREF_WINDOW_BLOCKED, false)
         }
         DebugLog.add("Method: ${if (useOverlay) "overlay" else "lock-screen window"} (setting: ${prefs.aodMethod}" +
-            ", window blocked before: ${prefs.sp.getBoolean(PREF_WINDOW_BLOCKED, false)}), ${state()}")
+            ", window blocked before: ${prefs.deviceSp.getBoolean(PREF_WINDOW_BLOCKED, false)}), ${state()}")
         if (useOverlay) {
             startOverlay(duration, preview)
             return
@@ -283,7 +325,7 @@ object LedController {
             main.postDelayed({
                 if (!aodVisible && !AodOverlay.isShowing && hasAodContent()) {
                     DebugLog.add("Lock-screen window was blocked by the system - switching to overlay")
-                    prefs.sp.edit().putBoolean(PREF_WINDOW_BLOCKED, true).apply()
+                    prefs.deviceSp.edit().putBoolean(PREF_WINDOW_BLOCKED, true).apply()
                     startOverlay(duration, false)
                 }
             }, 1300)
@@ -329,7 +371,7 @@ object LedController {
         val overlay = LedAccessibilityService.instance != null && prefs.aodMethod != "activity"
         return if (overlay) {
             DebugLog.add("Window started $px px below the camera - switching to the overlay now")
-            prefs.sp.edit().putBoolean(PREF_WINDOW_BLOCKED, true).apply()
+            prefs.deviceSp.edit().putBoolean(PREF_WINDOW_BLOCKED, true).apply()
             // Let the activity finish first, then show the overlay for the rest of the session.
             main.postDelayed({ startOverlay(durationSec, false) }, 120)
             true
@@ -423,6 +465,7 @@ object LedController {
             schedulePulse()
         }
         if (reason == EndReason.TIMEOUT && !NotificationStore.isEmpty()) armMotion()
+        syncCpuWatch()
         updateOverlay()
     }
 
@@ -547,13 +590,29 @@ object LedController {
     // ---- screen-on overlay ------------------------------------------------------------------------
 
     fun updateOverlay() {
-        if (!initialized) return
+        if (!initialized.get()) return
         val launching = SystemClock.uptimeMillis() < ourWakeUntil
-        val canShow = prefs.enabled && !aodVisible && !launching && !appInForeground && isInteractive() &&
-            (prefs.style.isEdge || CutoutGeometry.isPortrait(app))
+        val portrait = prefs.style.isEdge || CutoutGeometry.isPortrait(app)
+        val canShow = prefs.enabled && !aodVisible && !launching && !appInForeground && isInteractive() && portrait
         val notifRing = prefs.overlayEnabled && !NotificationStore.isEmpty() && (!prefs.overlayLockOnly || isLocked())
         overlayMeter = if (canShow) computeMeter(notifRing) else null
-        if (canShow && (notifRing || overlayMeter != null || prefs.batteryIndicator)) OverlayHost.show(app) else OverlayHost.hide()
+        val show = canShow && (notifRing || overlayMeter != null || prefs.batteryIndicator || prefs.cpuIndicator)
+        if (!show && isInteractive() && !isLocked() && !NotificationStore.isEmpty()) {
+            DebugLog.add("Overlay off: can=$canShow enabled=${prefs.enabled} aod=$aodVisible fg=$appInForeground portrait=$portrait oE=${prefs.overlayEnabled} lockOnly=${prefs.overlayLockOnly} meter=${overlayMeter != null} batt=${prefs.batteryIndicator} cpu=${prefs.cpuIndicator}")
+        }
+        if (show) {
+            OverlayHost.show(app)
+            val pending = pendingDropletColor
+            if (pending != null && SystemClock.uptimeMillis() <= pendingDropletUntil) {
+                pendingDropletColor = null
+                main.postDelayed({ OverlayHost.droplet(pending) }, 150)
+            } else if (pending != null) {
+                pendingDropletColor = null
+            }
+        } else {
+            OverlayHost.hide()
+        }
+        syncCpuWatch()
     }
 
     // ---- charging ring and transfer ring (both views) ----------------------------------------------
@@ -570,18 +629,54 @@ object LedController {
     private var plugged = false
     private var batteryPct = 0
     private var chargeFlashUntil = 0L
+    private var chargeAodUntil = 0L
+    private var chargeScreenOnUntil = 0L
     private var batteryWatching = false
+
+    private val chargeTimeoutTask = object : Runnable {
+        override fun run() {
+            updateOverlay()
+            notifyListeners()
+            val now = SystemClock.uptimeMillis()
+            val next = listOfNotNull(
+                chargeScreenOnUntil.takeIf { it > now && it < Long.MAX_VALUE },
+                chargeAodUntil.takeIf { it > now && it < Long.MAX_VALUE },
+            ).minOrNull()
+            if (next != null) {
+                main.postDelayed(this, (next - now) + 50)
+            }
+        }
+    }
 
     /**
      * Whether there is anything for the screen-off light to show. Only things worth waking the
      * screen for: unread notifications, a transfer with real progress (not just a spinner - many
      * background tasks show one), and charging only if the user asked for it.
      */
-    fun hasAodContent(): Boolean = !NotificationStore.isEmpty() ||
-        (prefs.progressLed && (ProgressStore.current()?.fraction ?: -1f) >= 0f) ||
-        (prefs.chargeLed && plugged && (prefs.chargeAod || SystemClock.uptimeMillis() < chargeFlashUntil))
+    fun hasAodContent(): Boolean {
+        if (!NotificationStore.isEmpty()) return true
+        if (prefs.progressLed && (ProgressStore.current()?.fraction ?: -1f) >= 0f) return true
+        if (prefs.chargeLed && plugged && prefs.chargeAod) {
+            if (prefs.chargeTimeoutAodSec == 0 || SystemClock.uptimeMillis() < chargeAodUntil) return true
+        }
+        if (prefs.chargeLed && plugged && SystemClock.uptimeMillis() < chargeFlashUntil) return true
+        return false
+    }
 
     fun batteryPercent(): Int? = if (prefs.batteryIndicator) batteryPct else null
+
+    fun batteryStatusText(): String? {
+        if (plugged && prefs.chargeLed) {
+            val statsText = BatteryStats.getInfo(app).formatString(
+                showPercent = prefs.chargeShowPercent,
+                showVoltage = prefs.chargeShowVoltage,
+                showCurrent = prefs.chargeShowCurrent,
+                showPower = prefs.chargeShowPower,
+            )
+            if (statsText != null) return statsText
+        }
+        return if (prefs.batteryIndicator) "$batteryPct%" else null
+    }
 
     fun computeMeter(notifRing: Boolean): Meter? {
         if (prefs.progressLed) ProgressStore.current()?.let {
@@ -599,8 +694,20 @@ object LedController {
             val icon = if (prefs.progressArrow) look.icon else MeterIcon.NONE
             return Meter(it.fraction.coerceAtLeast(0f), color, icon, it.fraction < 0f)
         }
-        if (prefs.chargeLed && plugged && (!notifRing || SystemClock.uptimeMillis() < chargeFlashUntil)) {
-            return Meter(batteryPct / 100f, prefs.chargeColor(batteryPct), MeterIcon.BOLT)
+        val on = isInteractive()
+        val now = SystemClock.uptimeMillis()
+        val chargingActive = if (on) {
+            prefs.chargeLed && plugged && prefs.chargeScreenOn &&
+                (prefs.chargeTimeoutOnSec == 0 || now < chargeScreenOnUntil)
+        } else {
+            prefs.chargeLed && plugged && prefs.chargeAod &&
+                (prefs.chargeTimeoutAodSec == 0 || now < chargeAodUntil)
+        }
+        val flashActive = prefs.chargeLed && plugged && now < chargeFlashUntil
+        if (chargingActive || flashActive) {
+            if (!notifRing || flashActive) {
+                return Meter(batteryPct / 100f, prefs.chargeColor(batteryPct), MeterIcon.BOLT)
+            }
         }
         return null
     }
@@ -626,6 +733,57 @@ object LedController {
         override fun onReceive(c: Context, i: Intent) = onBatteryChanged(i)
     }
 
+    private val batteryTicker = object : Runnable {
+        override fun run() {
+            if (!batteryWatching || !plugged) return
+            if (aodVisible || overlayMeter != null) {
+                notifyListeners()
+                OverlayHost.updateBatteryText()
+            }
+            main.postDelayed(this, 3000L)
+        }
+    }
+
+    private const val CPU_TICK_MS = 2000L
+    private var cpuWatching = false
+    var cpuUsage: Int = -1
+        private set
+
+    fun cpuStatusText(): String? {
+        if (!prefs.cpuIndicator || cpuUsage < 0) return null
+        return if (prefs.cpuShowLabel) "CPU $cpuUsage%" else "$cpuUsage%"
+    }
+
+    private val cpuTicker = object : Runnable {
+        override fun run() {
+            if (!isInteractive() || !prefs.enabled || !prefs.cpuIndicator || aodVisible) {
+                cpuWatching = false
+                return
+            }
+            CpuStats.updateAsync { usage ->
+                if (!cpuWatching) return@updateAsync
+                cpuUsage = usage
+                notifyListeners()
+                OverlayHost.updateCpuText()
+                main.postDelayed(this, CPU_TICK_MS)
+            }
+        }
+    }
+
+    fun syncCpuWatch() {
+        val want = prefs.enabled && prefs.cpuIndicator && isInteractive() && !aodVisible
+        if (want && !cpuWatching) {
+            cpuWatching = true
+            main.removeCallbacks(cpuTicker)
+            main.post(cpuTicker)
+        } else if (!want && cpuWatching) {
+            cpuWatching = false
+            main.removeCallbacks(cpuTicker)
+            cpuUsage = -1
+            OverlayHost.updateCpuText()
+        }
+    }
+
     /**
      * Listens for battery changes while an enabled indicator needs them. These broadcasts update
      * existing views and never wake the display.
@@ -641,12 +799,24 @@ object LedController {
                 app, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
             )?.let { onBatteryChanged(it) }
             batteryWatching = true
+            if (isPlugged && prefs.chargeLed) {
+                main.removeCallbacks(batteryTicker)
+                main.postDelayed(batteryTicker, 3000L)
+            }
         } else if (!want && batteryWatching) {
             try {
                 app.unregisterReceiver(batteryReceiver)
             } catch (_: Exception) {
             }
             batteryWatching = false
+            main.removeCallbacks(batteryTicker)
+        } else if (want && batteryWatching) {
+            if (isPlugged && prefs.chargeLed) {
+                main.removeCallbacks(batteryTicker)
+                main.postDelayed(batteryTicker, 3000L)
+            } else {
+                main.removeCallbacks(batteryTicker)
+            }
         }
     }
 
@@ -663,14 +833,14 @@ object LedController {
         val locked = isLocked()
         DebugLog.add("Charger connected, ${state()}")
         when {
-            !prefs.chargeLed -> DebugLog.add("Charging ring is off (Screen on → Charging ring)")
-            !prefs.aodEnabled -> DebugLog.add("Screen-off light is off, charging ring shown only while the screen is on")
-            aodVisible -> Unit // the light is up: it switches to the charging ring for a moment by itself
+            !prefs.chargeLed || !prefs.chargeAod -> DebugLog.add("Charging ring on lock screen is off")
+            !prefs.aodEnabled -> DebugLog.add("Screen-off light is off")
+            aodVisible -> Unit // the light is up: it updates itself
             on && !locked -> Unit // in use: the screen-on ring shows it
             on && LedAccessibilityService.instance != null -> Unit // the accessibility overlay shows above the lock screen
             else -> {
-                DebugLog.add("Showing the charging ring on the black screen")
-                startAod(pulse = true, durationOverrideSec = CHARGE_FLASH_AOD_SEC)
+                DebugLog.add("Showing the charging ring on the black screen (timeout: ${prefs.chargeTimeoutAodSec}s)")
+                startAod(pulse = false, durationOverrideSec = prefs.chargeTimeoutAodSec)
             }
         }
     }
@@ -684,9 +854,21 @@ object LedController {
     private fun onBatteryChanged(i: Intent) {
         val p = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
         val pct = levelOf(i) ?: batteryPct
+        val gainedPercent = p && pct > batteryPct
         if (p == plugged && pct == batteryPct) return
         plugged = p
         batteryPct = pct
+        if (gainedPercent) {
+            val now = SystemClock.uptimeMillis()
+            if (prefs.chargeTimeoutOnSec > 0) {
+                chargeScreenOnUntil = now + prefs.chargeTimeoutOnSec * 1000L
+                main.postDelayed({ updateOverlay(); notifyListeners() }, prefs.chargeTimeoutOnSec * 1000L + 50)
+            }
+            if (prefs.chargeTimeoutAodSec > 0) {
+                chargeAodUntil = now + prefs.chargeTimeoutAodSec * 1000L
+                main.postDelayed({ updateOverlay(); notifyListeners() }, prefs.chargeTimeoutAodSec * 1000L + 50)
+            }
+        }
         if (!p) syncBatteryWatch(pluggedHint = false)
         updateOverlay()
         notifyListeners()

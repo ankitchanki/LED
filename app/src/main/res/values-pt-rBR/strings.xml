@@ -342,4 +342,55 @@
     <string name="sc_download_sub">Um download enche o anel, com uma seta ↓.</string>
     <string name="sc_upload">Enviando</string>
     <string name="sc_upload_sub">Um envio enche o anel, com uma seta ↑.</string>
+    <string name="t_peek_expandable">Mensagens expansíveis</string>
+    <string name="peek_expand">Expandir (%d)</string>
+    <string name="peek_expand_single">Expandir</string>
+    <string name="peek_collapse">Recolher</string>
+    <string name="peek_mark_all_read">Marcar tudo como lido</string>
+    <string name="peek_messages_count">%1$s · %2$d mensagens</string>
+    <string name="reply_recent_context">Mensagens recentes</string>
+    <string name="quick_reply_ok">OK</string>
+    <string name="quick_reply_thanks">Obrigado!</string>
+    <string name="quick_reply_on_my_way">Estou indo</string>
+    <string name="quick_reply_later">Depois</string>
+    <string name="t_overlay_tap_messages">Toque no anel para ler as mensagens</string>
+    <string name="s_droplet_size">Tamanho da gota</string>
+    <string name="s_icon_size">Tamanho do ícone do app</string>
+    <string name="sec_tap_zone">Zona de resposta ao toque</string>
+    <string name="s_tap_zone_x">Deslocamento X da zona de toque</string>
+    <string name="s_tap_zone_y">Deslocamento Y da zona de toque</string>
+    <string name="s_tap_zone_w">Largura da zona de toque (0 = auto)</string>
+    <string name="s_tap_zone_h">Altura da zona de toque (0 = auto)</string>
+    <string name="tap_zone_hint">Ajuste se os toques não alcançam o anel. Uma borda mostra a zona de toque enquanto você a configura aqui.</string>
+    <string name="s_peek_width">Largura do cartão de mensagens</string>
+    <string name="s_peek_height">Altura máx. do cartão de mensagens</string>
+    <string name="s_peek_lines">Linhas de visualização da mensagem</string>
+    <string name="s_peek_font_size">Tamanho da fonte da mensagem</string>
+    <string name="t_charge_screen_on">Anel de carregamento com a tela ligada</string>
+    <string name="chips_charge_timeout_aod">Timer de carregamento (tela desligada)</string>
+    <string name="chips_charge_timeout_on">Timer de carregamento (tela ligada)</string>
+    <string name="sec_battery_metrics">Estatísticas de bateria sob o anel</string>
+    <string name="t_charge_show_percent">Porcentagem da bateria (%)</string>
+    <string name="t_charge_show_voltage">Voltagem da bateria (V)</string>
+    <string name="t_charge_show_current">Amperagem atual (mA)</string>
+    <string name="t_charge_show_power">Potência de carregamento (W)</string>
+    <string name="sec_cpu">Carga de CPU</string>
+    <string name="t_cpu_indicator">Mostrar carga de CPU</string>
+    <string name="t_cpu_show_label">Mostrar prefixo \"CPU\"</string>
+    <string name="chips_cpu_pos">Posição relativa ao anel</string>
+    <string name="s_cpu_font_size">Tamanho do texto da CPU</string>
+    <string name="s_cpu_offset_x">Deslocamento X</string>
+    <string name="s_cpu_offset_y">Deslocamento Y</string>
+    <string name="g_diag">Diagnóstico</string>
+    <string name="g_diag_sub">Status do sistema e saúde</string>
+    <string name="diag_export">Exportar relatório</string>
+    <string name="diag_telemetry">AOD (24 h): %1$d despertares · %2$d s animado · %3$d s estático</string>
+    <string name="restore_confirm_msg">%1$d configurações encontradas (incluindo %2$d regras de apps) da versão %3$s.
+
+Sobrescrever as configurações atuais?</string>
+    <string name="sec_snooze">Pausa temporária</string>
+    <string name="snooze_title">Pausar LED (Snooze)</string>
+    <string name="snooze_off">Desligado</string>
+    <string name="tile_snooze_sub">Pausado · %d min</string>
+    <string name="block_snoozed">Pausado pelo usuário</string>
 </resources>
