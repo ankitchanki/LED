@@ -1,3 +1,13 @@
+# Glow LED v2.10.2
+
+## Notification controls without Accessibility
+- Added a horizontal swipe on a notification preview to dismiss a clearable notification through Android.
+- Recheck active notifications while the screen-off preview is visible so notifications Android has cleared do not leave the light stuck, even if a removal event was missed.
+- Reply and Mark as read use the original app’s notification actions. Failed or stale actions no longer silently mark a notification as seen, and actions still honor the phone’s lock.
+- Setup now explains what Accessibility adds. Notification access is still required, and reading a message elsewhere only clears the light if the app updates or clears the Android notification.
+
+---
+
 # Glow LED v2.10.1
 
 ✅ **Signed build** (official Glow LED key, SHA-256 `5D:04:DE:1A…0C:50:23`). Installs over v1.3.0 and

@@ -73,11 +73,13 @@ class AodActivity : Activity() {
             }
 
             // Show the PIN/fingerprint prompt, then open the chat once unlocked.
-            override fun dismissKeyguard(then: () -> Unit) {
+            override fun dismissKeyguard(onCancelled: () -> Unit, then: () -> Unit) {
                 val km = getSystemService(KeyguardManager::class.java)
                 if (!km.isKeyguardLocked) return then()
                 km.requestDismissKeyguard(this@AodActivity, object : KeyguardManager.KeyguardDismissCallback() {
                     override fun onDismissSucceeded() = then()
+                    override fun onDismissCancelled() = onCancelled()
+                    override fun onDismissError() = onCancelled()
                 })
             }
         })

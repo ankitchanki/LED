@@ -29,6 +29,7 @@ import com.glowled.app.R
 import com.glowled.app.core.DebugLog
 import com.glowled.app.core.LedController
 import com.glowled.app.core.NotificationStore
+import com.glowled.app.service.NotifyListenerService
 import com.glowled.app.view.AppInfoView
 
 /**
@@ -45,8 +46,9 @@ class ReplyActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         LedController.init(this)
         setShowWhenLocked(true)
+        NotifyListenerService.instance?.reconcileTracked()
         val e = intent.getStringExtra(EXTRA_KEY)?.let { NotificationStore.get(it) }
-        if (e?.replyAction == null) {
+        if (e?.replyAction == null || e.hidden || NotifyListenerService.instance == null) {
             Toast.makeText(this, R.string.reply_unavailable, Toast.LENGTH_SHORT).show()
             finish()
             return
@@ -164,8 +166,16 @@ class ReplyActivity : AppCompatActivity() {
     }
 
     private fun send() {
-        val e = entry ?: return finish()
-        val action = e.replyAction ?: return finish()
+        val opened = entry ?: return finish()
+        if (getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        NotifyListenerService.instance?.reconcileTracked()
+        val e = NotificationStore.get(opened.key)
+        val action = e?.replyAction
+        if (NotifyListenerService.instance == null || e == null || e.hidden || e.time != opened.time ||
+            action == null || action.actionIntent != opened.replyAction?.actionIntent) {
+            Toast.makeText(this, R.string.reply_unavailable, Toast.LENGTH_SHORT).show()
+            return finish()
+        }
         val text = input.text.toString().trim()
         if (text.isEmpty()) return
         val inputs = action.remoteInputs ?: return finish()

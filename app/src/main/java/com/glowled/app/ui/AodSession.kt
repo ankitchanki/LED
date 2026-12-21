@@ -4,6 +4,11 @@ import android.animation.ValueAnimator
 import androidx.core.animation.doOnEnd
 import androidx.core.view.doOnLayout
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
+import android.os.Build
+import android.widget.Toast
+import com.glowled.app.R
+import com.glowled.app.service.NotifyListenerService
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -53,7 +58,7 @@ class AodSession(
         fun releaseKeepScreenOn()
 
         /** Asks to unlock (when possible) and then runs [then]; default: run right away. */
-        fun dismissKeyguard(then: () -> Unit) = then()
+        fun dismissKeyguard(onCancelled: () -> Unit = {}, then: () -> Unit) = then()
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -125,12 +130,16 @@ class AodSession(
         }
     }
 
+    private var unlockingRead = false
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
                 // Power button while showing: the user wants the screen off.
                 Intent.ACTION_SCREEN_OFF -> onScreenOff()
-                Intent.ACTION_USER_PRESENT -> end(EndReason.UNLOCK, lock = false)
+                Intent.ACTION_USER_PRESENT -> {
+                    if (!unlockingRead) end(EndReason.UNLOCK, lock = false)
+                }
                 // Panel just came on: now the entrance is actually visible.
                 Intent.ACTION_SCREEN_ON -> {
                     DebugLog.add("Light: screen came on")
@@ -348,35 +357,87 @@ class AodSession(
         }
     }
 
-    /** Reply sheet over the lock screen (it asks to unlock), using the app's own reply action. */
+    private fun currentAction(e: NotificationStore.Entry): NotificationStore.Entry? {
+        if (ended || preview) return null
+        val listener = NotifyListenerService.instance ?: return null
+        listener.reconcileTracked()
+        return NotificationStore.entriesFor(e.pkg).firstOrNull { it.key == e.key && it.time == e.time && !it.hidden }
+    }
+
+    private fun actionUnavailable() =
+        Toast.makeText(context, R.string.peek_action_unavailable, Toast.LENGTH_SHORT).show()
+
+    /** Reply opens the normal Android unlock flow, then uses the original app's RemoteInput. */
     private fun replyTo(e: NotificationStore.Entry) {
         root.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        if (currentAction(e)?.replyAction == null) return actionUnavailable()
         if (ReplyActivity.start(context, e.key)) end(EndReason.USER, lock = false)
+        else actionUnavailable()
     }
 
     /** The app's own "Mark as read"; without one, the notification is dismissed. */
     private fun markRead(e: NotificationStore.Entry) {
         root.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-        val action = e.readAction
-        if (action != null) {
+        val entry = currentAction(e) ?: return actionUnavailable()
+        val action = entry.readAction ?: return dismiss(entry)
+        val requiresUnlock = Build.VERSION.SDK_INT >= 31 && action.isAuthenticationRequired
+        val send = send@{
+            if (requiresUnlock && context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+                Toast.makeText(context, R.string.peek_unlock_first, Toast.LENGTH_SHORT).show()
+                return@send
+            }
+            val latest = currentAction(entry)?.readAction ?: return@send actionUnavailable()
+            // If the source replaced its action mid-gesture, ask the user to retry it.
+            if (latest.actionIntent != action.actionIntent ||
+                (Build.VERSION.SDK_INT >= 31 && latest.isAuthenticationRequired && !requiresUnlock)) {
+                return@send actionUnavailable()
+            }
             try {
-                action.actionIntent.send()
+                latest.actionIntent.send()
             } catch (ex: Exception) {
                 DebugLog.add("Mark as read failed: ${ex.javaClass.simpleName}")
+                return@send actionUnavailable()
             }
-            // Some apps leave the notification up for a moment: treat it as read right away.
-            NotificationStore.markSeen(e.key)
+            NotificationStore.markSeen(entry.key)
             LedController.refreshAll()
-        } else {
-            com.glowled.app.service.NotifyListenerService.instance?.cancelNotification(e.key)
+            DebugLog.add("Sent app's mark-as-read action")
         }
-        DebugLog.add("Marked as read from the always-on screen")
+        if (requiresUnlock && context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            if (unlockingRead) return
+            unlockingRead = true
+            host.dismissKeyguard(onCancelled = { unlockingRead = false }) {
+                unlockingRead = false
+                send()
+                if (!context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+                    end(EndReason.UNLOCK, lock = false)
+                }
+            }
+        } else send()
+    }
+
+    private fun dismiss(e: NotificationStore.Entry) {
+        val entry = currentAction(e) ?: return actionUnavailable()
+        val listener = NotifyListenerService.instance ?: return actionUnavailable()
+        if (!listener.dismissFromPeek(entry)) return actionUnavailable()
+        // Android decides if the notification can be cleared; don't fake local success.
+        handler.postDelayed({ listener.reconcileTracked() }, 350)
+    }
+
+    private val reconcileVisible = object : Runnable {
+        override fun run() {
+            if (ended || preview) return
+            if (!NotificationStore.isEmpty() && context.getSystemService(PowerManager::class.java).isInteractive) {
+                NotifyListenerService.instance?.reconcileTracked()
+            }
+            handler.postDelayed(this, 8_000)
+        }
     }
 
     /** Call once the host window is visible. */
     fun start() {
         LedController.aodVisible = true
         LedController.addListener(storeListener)
+        if (!preview) handler.post(reconcileVisible)
         updateMeters()
         LedController.updateOverlay()
         ContextCompat.registerReceiver(
@@ -576,6 +637,7 @@ class AodSession(
         peek.onOpen = { e -> openNotification(e) }
         peek.onReply = { e -> replyTo(e) }
         peek.onMarkRead = { e -> markRead(e) }
+        peek.onDismiss = { e -> dismiss(e) }
         bindInfo()
         installGestures()
         if (durationSec > 0) handler.postDelayed(timeout, durationSec * 1000L)
@@ -609,6 +671,8 @@ class AodSession(
             // Can't switch the panel off without accessibility: go dark and let the normal
             // screen timeout do it.
             led.visibility = View.GONE
+            info.visibility = View.GONE
+            peek.visibility = View.GONE
             host.releaseKeepScreenOn()
             return
         }
