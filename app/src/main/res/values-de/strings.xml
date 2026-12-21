@@ -342,4 +342,6 @@
     <string name="sc_download_sub">Ein Download füllt den Ring, mit einem ↓-Pfeil.</string>
     <string name="sc_upload">Upload</string>
     <string name="sc_upload_sub">Ein Upload füllt den Ring, mit einem ↑-Pfeil.</string>
+    <string name="peek_action_unavailable">Benachrichtigungsaktion nicht verfügbar. Versuche es in der Benachrichtigungsleiste.</string>
+    <string name="peek_unlock_first">Entsperre das Gerät, bevor du diese Aktion verwendest.</string>
 </resources>

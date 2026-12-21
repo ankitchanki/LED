@@ -342,4 +342,6 @@
     <string name="sc_download_sub">下载时光环逐渐填满，并带 ↓ 箭头。</string>
     <string name="sc_upload">上传中</string>
     <string name="sc_upload_sub">上传时光环逐渐填满，并带 ↑ 箭头。</string>
+    <string name="peek_action_unavailable">无法执行通知操作。请在通知栏中重试。</string>
+    <string name="peek_unlock_first">使用此操作前，请先解锁手机。</string>
 </resources>

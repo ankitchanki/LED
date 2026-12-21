@@ -342,4 +342,6 @@
     <string name="sc_download_sub">डाउनलोड रिंग को ↓ तीर के साथ भरता है।</string>
     <string name="sc_upload">अपलोड</string>
     <string name="sc_upload_sub">अपलोड रिंग को ↑ तीर के साथ भरता है।</string>
+    <string name="peek_action_unavailable">इस नोटिफ़िकेशन पर यह कार्रवाई उपलब्ध नहीं है। नोटिफ़िकेशन पैनल से कोशिश करें।</string>
+    <string name="peek_unlock_first">यह कार्रवाई करने से पहले फ़ोन अनलॉक करें।</string>
 </resources>

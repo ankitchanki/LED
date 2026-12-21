@@ -342,4 +342,6 @@
     <string name="sc_download_sub">Una descarga llena el anillo, con una flecha ↓.</string>
     <string name="sc_upload">Subiendo</string>
     <string name="sc_upload_sub">Una subida llena el anillo, con una flecha ↑.</string>
+    <string name="peek_action_unavailable">La acción no está disponible. Inténtalo desde el panel de notificaciones.</string>
+    <string name="peek_unlock_first">Desbloquea el teléfono antes de usar esta acción.</string>
 </resources>

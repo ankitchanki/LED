@@ -342,4 +342,6 @@
     <string name="sc_download_sub">Un téléchargement remplit l\'anneau, avec une flèche ↓.</string>
     <string name="sc_upload">Envoi</string>
     <string name="sc_upload_sub">Un envoi remplit l\'anneau, avec une flèche ↑.</string>
+    <string name="peek_action_unavailable">Action indisponible. Essaie depuis le panneau de notifications.</string>
+    <string name="peek_unlock_first">Déverrouille le téléphone avant de lancer cette action.</string>
 </resources>
