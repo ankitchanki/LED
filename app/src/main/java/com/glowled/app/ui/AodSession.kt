@@ -317,7 +317,7 @@ class AodSession(
             return
         }
         peekPkg = pkg
-        peek.actionsEnabled = prefs.peekActions
+        peek.actionsEnabled = prefs.peekActions && !preview
         peek.bind(entries)
         peek.show()
         handler.removeCallbacks(hidePeekRunnable)
@@ -357,11 +357,13 @@ class AodSession(
         }
     }
 
-    private fun currentAction(e: NotificationStore.Entry): NotificationStore.Entry? {
+    private fun currentAction(e: NotificationStore.Entry, allowSeen: Boolean = false): NotificationStore.Entry? {
         if (ended || preview) return null
         val listener = NotifyListenerService.instance ?: return null
         listener.reconcileTracked()
-        return NotificationStore.entriesFor(e.pkg).firstOrNull { it.key == e.key && it.time == e.time && !it.hidden }
+        val current = if (allowSeen) NotificationStore.get(e.key) else
+            NotificationStore.entriesFor(e.pkg).firstOrNull { it.key == e.key }
+        return current?.takeIf { it.pkg == e.pkg && it.time == e.time && !it.hidden }
     }
 
     private fun actionUnavailable() =
@@ -386,7 +388,7 @@ class AodSession(
                 Toast.makeText(context, R.string.peek_unlock_first, Toast.LENGTH_SHORT).show()
                 return@send
             }
-            val latest = currentAction(entry)?.readAction ?: return@send actionUnavailable()
+            val latest = currentAction(entry, allowSeen = unlockingRead)?.readAction ?: return@send actionUnavailable()
             // If the source replaced its action mid-gesture, ask the user to retry it.
             if (latest.actionIntent != action.actionIntent ||
                 (Build.VERSION.SDK_INT >= 31 && latest.isAuthenticationRequired && !requiresUnlock)) {
@@ -405,9 +407,12 @@ class AodSession(
         if (requiresUnlock && context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
             if (unlockingRead) return
             unlockingRead = true
-            host.dismissKeyguard(onCancelled = { unlockingRead = false }) {
+            host.dismissKeyguard(onCancelled = {
                 unlockingRead = false
+                onStoreChanged()
+            }) {
                 send()
+                unlockingRead = false
                 if (!context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
                     end(EndReason.UNLOCK, lock = false)
                 }
@@ -577,7 +582,7 @@ class AodSession(
     private val sampleApps: List<NotificationStore.AppInfo> by lazy { sampleApps(context) }
 
     private fun onStoreChanged() {
-        if (ended) return
+        if (ended || unlockingRead) return
         if (!preview && (!LedController.hasAodContent() || !prefs.enabled || !prefs.aodEnabled)) {
             end(EndReason.CLEARED, lock = true)
             return

@@ -30,7 +30,7 @@ object NotificationStore {
         val clearable: Boolean = true,
     ) {
         /** Same LED/peek appearance (ignores the PendingIntent identity). */
-        fun sameLook(o: Entry?) = o != null && o.pkg == pkg && o.time == time &&
+        fun sameLook(o: Entry?) = o != null && o.pkg == pkg &&
             o.color == color && o.title == title && o.lines == lines && o.kind == kind &&
             o.hidden == hidden && o.clearable == clearable &&
             o.replyAction?.actionIntent == replyAction?.actionIntent &&
