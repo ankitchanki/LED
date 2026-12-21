@@ -342,4 +342,6 @@
     <string name="sc_download_sub">Unduhan mengisi cincin, dengan panah ↓.</string>
     <string name="sc_upload">Mengunggah</string>
     <string name="sc_upload_sub">Unggahan mengisi cincin, dengan panah ↑.</string>
+    <string name="peek_action_unavailable">Tindakan notifikasi tidak tersedia. Coba dari panel notifikasi.</string>
+    <string name="peek_unlock_first">Buka kunci ponsel sebelum menggunakan tindakan ini.</string>
 </resources>

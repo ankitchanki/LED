@@ -80,7 +80,7 @@ class NotifyListenerService : NotificationListenerService() {
     /** Re-evaluates every active notification (after settings change or reconnect). */
     fun rebuild() {
         val active = try {
-            activeNotifications ?: emptyArray()
+            activeNotifications ?: return
         } catch (e: Exception) {
             Log.w("GlowLED", "activeNotifications failed", e)
             return
@@ -91,6 +91,40 @@ class NotifyListenerService : NotificationListenerService() {
         val groups = active.groupingBy { it.groupKey }.eachCount()
         if (NotificationStore.replaceAll(active.mapNotNull { toEntry(it, map, groups) })) {
             LedController.onNotificationsChanged(false)
+        }
+    }
+
+    /** Reconcile the LED on ROMs that miss a removal callback. Only query existing real keys. */
+    fun reconcileTracked() {
+        val keys = NotificationStore.trackedKeys().filterNot { it == "glowled-test-direct" }.toSet()
+        if (keys.isEmpty() || instance !== this) return
+        val active = try {
+            getActiveNotifications(keys.toTypedArray()) ?: return
+        } catch (e: RuntimeException) {
+            Log.w("GlowLED", "Notification reconciliation failed", e)
+            return
+        }
+        if (NotificationStore.removeInactive(keys, active.mapTo(HashSet()) { it.key })) {
+            LedController.onNotificationsChanged(false)
+        }
+    }
+
+    /** Dismisses an Android notification, not a message or conversation. */
+    fun dismissFromPeek(entry: NotificationStore.Entry): Boolean {
+        if (instance !== this || !entry.clearable || entry.hidden) return false
+        return try {
+            val active = getActiveNotifications(arrayOf(entry.key)) ?: return false
+            val current = active.firstOrNull { it.key == entry.key }
+            if (current == null) {
+                if (NotificationStore.removeInactive(setOf(entry.key), emptySet())) LedController.onNotificationsChanged(false)
+                return true
+            }
+            if (!current.isClearable || current.postTime != entry.time) return false
+            cancelNotification(entry.key)
+            true
+        } catch (e: RuntimeException) {
+            Log.w("GlowLED", "Dismiss from peek failed", e)
+            false
         }
     }
 
@@ -133,24 +167,22 @@ class NotifyListenerService : NotificationListenerService() {
             hidden = hidden,
             intent = n.contentIntent,
             smallIcon = n.smallIcon,
-            replyAction = replyActionOf(n),
-            readAction = readActionOf(n),
+            replyAction = if (hidden) null else replyActionOf(n),
+            readAction = if (hidden) null else readActionOf(n),
             clearable = sbn.isClearable,
         )
     }
 
     /** The app's reply action: one that takes free-form text. */
     private fun replyActionOf(n: Notification): Notification.Action? =
-        n.actions?.firstOrNull { a -> a.remoteInputs?.any { it.allowFreeFormInput } == true }
+        n.actions?.firstOrNull { a -> a.actionIntent != null && a.remoteInputs?.any { it.allowFreeFormInput } == true }
 
     /** The app's mark-as-read action (declared semantically, or recognisable by its title). */
     private fun readActionOf(n: Notification): Notification.Action? {
-        val actions = n.actions ?: return null
+        val actions = n.actions?.filter { it.actionIntent != null && it.remoteInputs.isNullOrEmpty() } ?: return null
         return actions.firstOrNull { it.semanticAction == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ }
-            ?: actions.firstOrNull { a ->
-                val t = a.title?.toString()?.lowercase().orEmpty()
-                (READ_WORDS.containsMatchIn(t)) && "unread" !in t && a.remoteInputs.isNullOrEmpty()
-            }
+            // Avoid accidentally executing a similarly named action, e.g. “Read aloud”.
+            ?: actions.firstOrNull { it.title?.toString()?.trim()?.lowercase() in MARK_READ_TITLES }
     }
 
     private fun hasChildren(summary: StatusBarNotification): Boolean {
@@ -164,7 +196,7 @@ class NotifyListenerService : NotificationListenerService() {
 
     companion object {
         const val TEST_TAG = "glowled_test"
-        private val READ_WORDS = Regex("\\bread\\b|\\blida\\b|\\blido\\b")
+        private val MARK_READ_TITLES = setOf("mark as read", "marcar como lida", "marcar como lido")
 
         @Volatile
         var instance: NotifyListenerService? = null

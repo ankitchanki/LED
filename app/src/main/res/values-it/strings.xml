@@ -342,4 +342,6 @@
     <string name="sc_download_sub">Un download riempie l\'anello, con una freccia ↓.</string>
     <string name="sc_upload">Caricamento</string>
     <string name="sc_upload_sub">Un caricamento riempie l\'anello, con una freccia ↑.</string>
+    <string name="peek_action_unavailable">Azione non disponibile. Prova dal pannello delle notifiche.</string>
+    <string name="peek_unlock_first">Sblocca il telefono prima di usare questa azione.</string>
 </resources>

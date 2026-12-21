@@ -342,4 +342,6 @@
     <string name="sc_download_sub">İndirme halkayı ↓ okuyla doldurur.</string>
     <string name="sc_upload">Yükleniyor</string>
     <string name="sc_upload_sub">Yükleme halkayı ↑ okuyla doldurur.</string>
+    <string name="peek_action_unavailable">Bildirim işlemi kullanılamıyor. Bildirim panelinden tekrar deneyin.</string>
+    <string name="peek_unlock_first">Bu işlemi kullanmadan önce telefonun kilidini açın.</string>
 </resources>

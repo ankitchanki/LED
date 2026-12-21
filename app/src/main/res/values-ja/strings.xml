@@ -342,4 +342,6 @@
     <string name="sc_download_sub">ダウンロード中はリングが満ちていき、↓ 矢印が付きます。</string>
     <string name="sc_upload">アップロード</string>
     <string name="sc_upload_sub">アップロード中はリングが満ちていき、↑ 矢印が付きます。</string>
+    <string name="peek_action_unavailable">通知の操作を利用できません。通知パネルからお試しください。</string>
+    <string name="peek_unlock_first">この操作を行う前にスマートフォンのロックを解除してください。</string>
 </resources>

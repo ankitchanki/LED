@@ -342,4 +342,6 @@
     <string name="sc_download_sub">Загрузка заполняет кольцо, со стрелкой ↓.</string>
     <string name="sc_upload">Отправка</string>
     <string name="sc_upload_sub">Отправка заполняет кольцо, со стрелкой ↑.</string>
+    <string name="peek_action_unavailable">Действие недоступно. Попробуйте выполнить его в панели уведомлений.</string>
+    <string name="peek_unlock_first">Разблокируйте телефон, прежде чем выполнять это действие.</string>
 </resources>

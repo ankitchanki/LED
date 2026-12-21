@@ -342,4 +342,6 @@
     <string name="sc_download_sub">يملأ التنزيل الحلقة مع سهم ↓.</string>
     <string name="sc_upload">الرفع</string>
     <string name="sc_upload_sub">يملأ الرفع الحلقة مع سهم ↑.</string>
+    <string name="peek_action_unavailable">إجراء الإشعار غير متاح. جرّب من لوحة الإشعارات.</string>
+    <string name="peek_unlock_first">افتح قفل الهاتف أولاً لاستخدام هذا الإجراء.</string>
 </resources>

@@ -30,7 +30,7 @@
     <string name="perm_listener">Notification access</string>
     <string name="perm_listener_desc">Required. Lets Glow LED know when a notification arrives. Nothing leaves your phone.</string>
     <string name="perm_a11y">Accessibility (optional, most reliable)</string>
-    <string name="perm_a11y_desc">Not required. Adds: instant screen-off after the light times out, and a light that no phone brand can block. Skip it if you prefer.</string>
+    <string name="perm_a11y_desc">Optional: provides an alternate overlay and can turn the screen off immediately. Notification actions use Notification access, not Accessibility. Reply and Mark as read appear only when the app provides them; Android may require unlocking.</string>
     <string name="perm_overlay">Display over other apps</string>
     <string name="perm_overlay_desc">Lets the light appear when the screen is off. Enough on its own - no Accessibility needed.</string>
     <string name="perm_post">Notifications</string>
@@ -84,7 +84,7 @@
     <string name="t_keep_icons">Keep icons on</string>
     <string name="t_aod_icons">AOD-style icons</string>
     <string name="t_tap_read">Tap to read</string>
-    <string name="t_peek_actions">Reply buttons</string>
+    <string name="t_peek_actions">Notification action buttons</string>
     <string name="t_droplet">Droplet</string>
     <string name="chips_method">Screen-off method</string>
     <string name="chips_off_delay">Start the light after screen off</string>
@@ -161,6 +161,8 @@
     <string name="peek_reply">Reply</string>
     <string name="peek_mark_read">Mark as read</string>
     <string name="peek_dismiss">Dismiss</string>
+    <string name="peek_action_unavailable">Notification action unavailable. Try from the notification shade.</string>
+    <string name="peek_unlock_first">Unlock the phone before using this action.</string>
     <string name="kind_photo">📷 Photo</string>
     <string name="kind_video">🎥 Video</string>
     <string name="kind_voice">🎤 Voice message</string>

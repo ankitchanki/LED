@@ -30,7 +30,11 @@ object NotificationStore {
         val clearable: Boolean = true,
     ) {
         /** Same LED/peek appearance (ignores the PendingIntent identity). */
-        fun sameLook(o: Entry?) = o != null && o.color == color && o.title == title && o.lines == lines && o.kind == kind
+        fun sameLook(o: Entry?) = o != null && o.pkg == pkg &&
+            o.color == color && o.title == title && o.lines == lines && o.kind == kind &&
+            o.hidden == hidden && o.clearable == clearable &&
+            o.replyAction?.actionIntent == replyAction?.actionIntent &&
+            o.readAction?.actionIntent == readAction?.actionIntent
     }
 
     private val entries = LinkedHashMap<String, Entry>()
@@ -69,13 +73,26 @@ object NotificationStore {
     @Synchronized
     fun replaceAll(list: List<Entry>): Boolean {
         val same = list.size == entries.size && list.all { it.sameLook(entries[it.key]) }
-        if (same) return false
+        // Refresh action objects even when the visible content has not changed.
         entries.clear()
         list.forEach { entries[it.key] = it }
         seen.retainAll(entries.keys)
+        if (!same) version++
+        return !same
+    }
+
+    /** Drops only records that Android confirms are no longer active. */
+    @Synchronized
+    fun removeInactive(checked: Set<String>, active: Set<String>): Boolean {
+        val stale = checked.minus(active).filter { entries.containsKey(it) }
+        if (stale.isEmpty()) return false
+        stale.forEach { key -> entries.remove(key); seen.remove(key) }
         version++
         return true
     }
+
+    @Synchronized
+    fun trackedKeys(): Set<String> = entries.keys.toSet()
 
     @Synchronized
     fun clear() {

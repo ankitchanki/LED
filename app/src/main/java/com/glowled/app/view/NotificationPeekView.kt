@@ -8,6 +8,9 @@ import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.text.format.DateUtils
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import com.glowled.app.core.PeekSwipe
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
@@ -35,6 +38,46 @@ class NotificationPeekView(context: Context) : LinearLayout(context) {
     var onOpen: ((NotificationStore.Entry) -> Unit)? = null
     var onReply: ((NotificationStore.Entry) -> Unit)? = null
     var onMarkRead: ((NotificationStore.Entry) -> Unit)? = null
+    var onDismiss: ((NotificationStore.Entry) -> Unit)? = null
+
+    private var downX = 0f
+    private var downY = 0f
+    private var swiping = false
+    private var swipeKey: String? = null
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            downX = ev.rawX
+            downY = ev.rawY
+            swiping = false
+            swipeKey = current?.takeIf { shown && actionsEnabled && it.clearable && !it.hidden }?.key
+        }
+        if (ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            swipeKey = null
+            if (swiping) return true
+        }
+        if (!swiping && swipeKey != null && ev.actionMasked == MotionEvent.ACTION_MOVE &&
+            PeekSwipe.isHorizontal(ev.rawX - downX, ev.rawY - downY, touchSlop.toFloat())) {
+            // Cancel the pressed child (e.g. Reply) before capturing its horizontal swipe.
+            val cancel = MotionEvent.obtain(ev)
+            cancel.action = MotionEvent.ACTION_CANCEL
+            super.dispatchTouchEvent(cancel)
+            cancel.recycle()
+            swiping = true
+        }
+        if (swiping) {
+            if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                val e = current
+                if (e != null && e.key == swipeKey && e.clearable && !e.hidden && actionsEnabled &&
+                    PeekSwipe.isHorizontal(ev.rawX - downX, ev.rawY - downY, dp(48f).toFloat())) {
+                    onDismiss?.invoke(e)
+                }
+            }
+            return true
+        }
+        return super.dispatchTouchEvent(ev)
+    }
 
     /** Show the Reply / Mark as read buttons. */
     var actionsEnabled = true
@@ -157,10 +200,10 @@ class NotificationPeekView(context: Context) : LinearLayout(context) {
         more.visibility = if (extra > 0) VISIBLE else GONE
         (media.parent as View).visibility = if (media.visibility == GONE && more.visibility == GONE) GONE else VISIBLE
 
-        reply.visibility = if (actionsEnabled && e.replyAction != null) VISIBLE else GONE
+        reply.visibility = if (actionsEnabled && !e.hidden && e.replyAction != null) VISIBLE else GONE
         // Without the app's own action, "Dismiss" clears the notification instead.
         markRead.setText(if (e.readAction != null) R.string.peek_mark_read else R.string.peek_dismiss)
-        markRead.visibility = if (actionsEnabled && (e.readAction != null || e.clearable)) VISIBLE else GONE
+        markRead.visibility = if (actionsEnabled && !e.hidden && (e.readAction != null || e.clearable)) VISIBLE else GONE
         actions.visibility = if (reply.visibility == GONE && markRead.visibility == GONE) GONE else VISIBLE
     }
 

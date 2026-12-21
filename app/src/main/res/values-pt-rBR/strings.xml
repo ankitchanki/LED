@@ -342,4 +342,6 @@
     <string name="sc_download_sub">Um download enche o anel, com uma seta ↓.</string>
     <string name="sc_upload">Enviando</string>
     <string name="sc_upload_sub">Um envio enche o anel, com uma seta ↑.</string>
+    <string name="peek_action_unavailable">A ação da notificação não está disponível. Tente pelo painel de notificações.</string>
+    <string name="peek_unlock_first">Desbloqueie o telefone antes de usar esta ação.</string>
 </resources>
