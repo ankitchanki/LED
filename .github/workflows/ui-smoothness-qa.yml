@@ -40,7 +40,7 @@ jobs:
               isShrinkResources = true
               matchingFallbacks += "release"
           }
-'''
+          '''
           assert s.count(anchor) == 1
           p.write_text(s.replace(anchor, qa + anchor))
           PY
