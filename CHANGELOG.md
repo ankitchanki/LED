@@ -1,5 +1,16 @@
 # Glow LED v2.10.2
 
+## Important: Back up first; uninstall and reinstall required
+This release uses a new signing certificate. Android cannot install it over releases signed with the previous key, and the old in-app updater cannot install it. **Do not uninstall the old version until you have saved a backup.**
+
+1. In the old Glow LED, open **Settings → Back up** and save `glowled-settings.json` to Downloads or another folder outside the app. Verify the file exists and keep a copy.
+2. Uninstall the old Glow LED only after confirming the backup. This deletes its local app data.
+3. Download and install the APK from this GitHub release manually.
+4. Open **Settings → Restore**, select the backup file, and re-enable Notification access, overlay, battery/autostart, and Accessibility (if used). Android grants these permissions separately; a settings backup does not restore them.
+5. Future updates signed with this new certificate can install normally.
+
+New release certificate SHA-256: `6E79A0BC79618C7068FC6A295620E21880EF526F2A55D88486A8EB9B53B38A37`.
+
 ## Notification controls without Accessibility
 - Added a horizontal swipe on a notification preview to dismiss a clearable notification through Android.
 - Recheck active notifications while the screen-off preview is visible so notifications Android has cleared do not leave the light stuck, even if a removal event was missed.

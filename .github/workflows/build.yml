@@ -63,7 +63,7 @@ jobs:
             echo "::warning::No $APK committed and no signing secrets - skipping the release."
             exit 0
           fi
-          OFFICIAL="5d04de1a96a80107ec87658382b063f15c53cfea8043f554a339f285fe0c5023"
+          OFFICIAL="6e79a0bc79618c7068fc6a295620e21880ef526f2a55d88486a8eb9b53b38a37"
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
           CERT=$("$APKSIGNER" verify --print-certs "$APK" | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
           if [ "$CERT" != "$OFFICIAL" ]; then
@@ -75,6 +75,19 @@ jobs:
           cp "dist/GlowLED-v${VERSION}.apk" dist/GlowLED-latest.apk
           (cd dist && sha256sum *.apk > SHA256SUMS.txt)
           echo "SIGNED=release" >> "$GITHUB_ENV"
+
+      - name: Verify release certificate
+        if: env.SIGNED == 'release'
+        run: |
+          OFFICIAL="6e79a0bc79618c7068fc6a295620e21880ef526f2a55d88486a8eb9b53b38a37"
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          for APK in dist/*.apk; do
+            CERT=$("$APKSIGNER" verify --print-certs "$APK" | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
+            if [ "$CERT" != "$OFFICIAL" ]; then
+              echo "::error::Unexpected release signing certificate for $APK; refusing to publish."
+              exit 1
+            fi
+          done
 
       # Release notes = only the newest section of CHANGELOG.md.
       - name: Release notes
