@@ -79,6 +79,7 @@
     <string name="t_on_new">On new alert</string>
     <string name="t_pocket">Pocket detection</string>
     <string name="t_double_tap">Double-tap wake</string>
+    <string name="t_stay_dark_after_clear" translatable="false">Stay dark after last notification (without Accessibility; tap to exit; up to 20 s)</string>
     <string name="t_burn_in">Burn-in guard</string>
     <string name="t_app_icons">App icons</string>
     <string name="t_keep_icons">Keep icons on</string>
