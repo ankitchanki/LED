@@ -45,14 +45,6 @@ object AodOverlay {
                 }
             }
 
-            override fun releaseKeepScreenOn() {
-                val lp = s.root.layoutParams as? WindowManager.LayoutParams ?: return
-                lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
-                try {
-                    wm.updateViewLayout(s.root, lp)
-                } catch (_: Exception) {
-                }
-            }
         })
         val prefs = LedController.prefs
         val lp = WindowManager.LayoutParams(

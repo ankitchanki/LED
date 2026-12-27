@@ -3,10 +3,7 @@ package com.glowled.app.ui
 import android.app.Activity
 import android.app.KeyguardManager
 import android.app.NotificationManager
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
@@ -16,7 +13,6 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
-import androidx.core.content.ContextCompat
 import com.glowled.app.core.LedController
 import com.glowled.app.core.LedController.EndReason
 
@@ -28,11 +24,6 @@ class AodActivity : Activity() {
 
     private lateinit var session: AodSession
     private var resumedAt = 0L
-    private var waitingForOff = false
-
-    private val finishOnOff = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) = finish()
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,16 +51,17 @@ class AodActivity : Activity() {
         session = AodSession(this, preview, seconds, object : AodSession.Host {
             override fun close(lock: Boolean) {
                 if (lock) LedController.turnScreenOff()
-                finish()
-            }
-
-            override fun releaseKeepScreenOn() {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                ContextCompat.registerReceiver(
-                    this@AodActivity, finishOnOff, IntentFilter(Intent.ACTION_SCREEN_OFF),
-                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                // Restore normal keyguard/brightness and release every wake-window flag.
+                // No device-admin lock or biometric bypass; Android owns the next screen.
+                setTurnScreenOn(false)
+                setShowWhenLocked(false)
+                @Suppress("DEPRECATION")
+                window.clearFlags(
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
                 )
-                waitingForOff = true
+                finish()
             }
 
             // Show the PIN/fingerprint prompt, then open the chat once unlocked.
@@ -162,12 +154,6 @@ class AodActivity : Activity() {
     override fun onDestroy() {
         com.glowled.app.core.DebugLog.add("Lock-screen window closed")
         session.onHostGone()
-        if (waitingForOff) {
-            try {
-                unregisterReceiver(finishOnOff)
-            } catch (_: Exception) {
-            }
-        }
         super.onDestroy()
     }
 

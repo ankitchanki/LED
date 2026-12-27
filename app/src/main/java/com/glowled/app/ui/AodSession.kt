@@ -54,10 +54,7 @@ class AodSession(
         /** Removes the window / finishes the activity. [lock] = also switch the screen off. */
         fun close(lock: Boolean)
 
-        /** Called when the screen must be allowed to time out on its own. */
-        fun releaseKeepScreenOn()
-
-        /** Asks to unlock (when possible) and then runs [then]; default: run right away. */
+         /** Asks to unlock (when possible) and then runs [then]; default: run right away. */
         fun dismissKeyguard(onCancelled: () -> Unit = {}, then: () -> Unit) = then()
     }
 
@@ -424,8 +421,8 @@ class AodSession(
         val entry = currentAction(e) ?: return actionUnavailable()
         val listener = NotifyListenerService.instance ?: return actionUnavailable()
         if (!listener.dismissFromPeek(entry)) return actionUnavailable()
-        // Android decides if the notification can be cleared; don't fake local success.
-        handler.postDelayed({ listener.reconcileTracked() }, 350)
+        // Listener-owned reconciliation survives the AOD session closing/restarting.
+        // Android confirmation only; a rejected cancellation remains visible.
     }
 
     private val reconcileVisible = object : Runnable {
@@ -477,7 +474,9 @@ class AodSession(
     private fun onScreenOff() {
         val sinceOn = android.os.SystemClock.uptimeMillis() - panelOnAt
         DebugLog.add("Light: screen went off" + if (panelOnAt > 0) " ${sinceOn} ms after it came on" else "")
-        if (!preview && !rewoken && panelOnAt > 0 && sinceOn < EARLY_OFF_MS) {
+        // Without Accessibility the activity must give the real keyguard back to Android
+        // on screen-off, including the user's power-button press during the initial wake.
+        if (!preview && LedController.canTurnScreenOff() && !rewoken && panelOnAt > 0 && sinceOn < EARLY_OFF_MS) {
             rewoken = true
             DebugLog.add("System switched the screen off ${sinceOn} ms after it woke - waking it again")
             LedController.wakeForLight()
@@ -672,16 +671,10 @@ class AodSession(
         } else {
             LedController.onAodEnded(reason)
         }
-        if (lock && !preview && !LedController.canTurnScreenOff()) {
-            // Can't switch the panel off without accessibility: go dark and let the normal
-            // screen timeout do it.
-            led.visibility = View.GONE
-            info.visibility = View.GONE
-            peek.visibility = View.GONE
-            host.releaseKeepScreenOn()
-            return
-        }
-        host.close(lock && !preview)
+        // An opaque activity still sits on top of keyguard even if all its children are gone.
+        // Do not leave it running until timeout: it blocks native fingerprint/wake gestures.
+        // Without Accessibility Android alone decides when to turn the display off.
+        host.close(lock && !preview && LedController.canTurnScreenOff())
     }
 
     /** Called by the host when it is destroyed without [end] (e.g. killed by the system). */

@@ -7,6 +7,10 @@ import android.content.pm.PackageManager
 import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import com.glowled.app.core.DismissedNotifications
 import android.util.Log
 import com.glowled.app.core.LedController
 import com.glowled.app.core.NotificationContent
@@ -18,6 +22,11 @@ import com.glowled.app.core.ProgressStore
 class NotifyListenerService : NotificationListenerService() {
 
     private val ranking = Ranking()
+    private val main = Handler(Looper.getMainLooper())
+    private val dismissed = DismissedNotifications()
+    // Remember group summaries seen alongside real children. A summary left behind by
+    // the OS after the last child was dismissed is an aggregate, not a new message.
+    private val aggregateSummaries = HashSet<String>()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -30,6 +39,7 @@ class NotifyListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         if (instance === this) instance = null
         com.glowled.app.core.DebugLog.add("Notification access disconnected - rebinding")
+        main.removeCallbacksAndMessages(null)
         NotificationStore.clear()
         ProgressStore.clear()
         LedController.onNotificationsChanged(false)
@@ -39,6 +49,7 @@ class NotifyListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
+        if (dismissed.isConfirmedStale(sbn.key, sbn.postTime, SystemClock.uptimeMillis())) return
         trackProgress(sbn)
         val entry = toEntry(sbn, rankingMap)
         val existed = NotificationStore.contains(sbn.key)
@@ -49,6 +60,11 @@ class NotifyListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap?) {
+        dismissed.confirmRemoved(sbn.key, sbn.postTime, SystemClock.uptimeMillis())
+        if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) aggregateSummaries.remove(sbn.key)
+        // A delayed removal callback must not remove a newer notification reusing this key.
+        val current = NotificationStore.get(sbn.key)
+        if (current != null && current.time > sbn.postTime) return
         if (ProgressStore.remove(sbn.key)) LedController.onProgressChanged()
         if (NotificationStore.remove(sbn.key)) LedController.onNotificationsChanged(false)
     }
@@ -88,8 +104,14 @@ class NotifyListenerService : NotificationListenerService() {
         if (ProgressStore.retainKeys(active.map { it.key }.toSet())) LedController.onProgressChanged()
         active.forEach { trackProgress(it) }
         val map = try { currentRanking } catch (_: Exception) { null }
+        val now = SystemClock.uptimeMillis()
+        dismissed.confirmAbsent(active.mapTo(HashSet()) { it.key }, now)
         val groups = active.groupingBy { it.groupKey }.eachCount()
-        if (NotificationStore.replaceAll(active.mapNotNull { toEntry(it, map, groups) })) {
+        val activeKeys = active.mapTo(HashSet()) { it.key }
+        aggregateSummaries.retainAll(activeKeys)
+        if (NotificationStore.replaceAll(active.mapNotNull {
+                if (dismissed.isConfirmedStale(it.key, it.postTime, now)) null else toEntry(it, map, groups)
+            })) {
             LedController.onNotificationsChanged(false)
         }
     }
@@ -104,7 +126,9 @@ class NotifyListenerService : NotificationListenerService() {
             Log.w("GlowLED", "Notification reconciliation failed", e)
             return
         }
-        if (NotificationStore.removeInactive(keys, active.mapTo(HashSet()) { it.key })) {
+        val liveKeys = active.mapTo(HashSet()) { it.key }
+        dismissed.confirmAbsent(liveKeys, SystemClock.uptimeMillis(), checked = keys)
+        if (NotificationStore.removeInactive(keys, liveKeys)) {
             LedController.onNotificationsChanged(false)
         }
     }
@@ -121,6 +145,12 @@ class NotifyListenerService : NotificationListenerService() {
             }
             if (!current.isClearable || current.postTime != entry.time) return false
             cancelNotification(entry.key)
+            dismissed.request(entry.key, entry.time, SystemClock.uptimeMillis())
+            // Re-read Android's authoritative snapshot, including residual group summaries.
+            // Listener owns the callback so it still runs after the AOD window is gone.
+            for (delay in listOf(100L, 350L, 1_000L, 2_500L)) {
+                main.postDelayed({ if (instance === this) rebuild() }, delay)
+            }
             true
         } catch (e: RuntimeException) {
             Log.w("GlowLED", "Dismiss from peek failed", e)
@@ -143,7 +173,11 @@ class NotifyListenerService : NotificationListenerService() {
             if (n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE) != 0) return null
             if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) {
                 val children = groupCounts?.let { (it[sbn.groupKey] ?: 1) > 1 } ?: hasChildren(sbn)
-                if (children) return null
+                if (children) {
+                    aggregateSummaries.add(sbn.key)
+                    return null
+                }
+                if (sbn.key in aggregateSummaries) return null
             }
             if (ProgressStore.fractionOf(n) != null) return null
             if (n.category == Notification.CATEGORY_TRANSPORT || n.category == Notification.CATEGORY_PROGRESS) return null

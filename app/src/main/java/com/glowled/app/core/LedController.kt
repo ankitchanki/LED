@@ -242,6 +242,7 @@ object LedController {
     /** Some ROMs report the screen as on for a moment after it went off; try again a bit later. */
     private fun startAfterScreenOff(retries: Int) {
         when {
+            suppressed -> Unit // user ended the earlier session while a wake callback was queued
             !isInteractive() -> startAod(pulse = false)
             retries > 0 -> main.postDelayed({ startAfterScreenOff(retries - 1) }, 700)
             else -> DebugLog.add("Skipped: screen came back on")
@@ -438,7 +439,10 @@ object LedController {
 
     fun onAodEnded(reason: EndReason) {
         aodVisible = false
-        if (reason != EndReason.CLEARED && reason != EndReason.SWITCH) suppressed = true
+        if (reason != EndReason.SWITCH) {
+            suppressed = true
+            ourWakeUntil = 0L
+        }
         if ((reason == EndReason.TIMEOUT || reason == EndReason.POCKET) && prefs.pulseIntervalMin > 0) {
             schedulePulse()
         }
