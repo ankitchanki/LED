@@ -64,6 +64,25 @@ class AodActivity : Activity() {
                 finish()
             }
 
+            override fun enterDarkCurtain(): Boolean {
+                if (isFinishing || isDestroyed) return false
+                setTurnScreenOn(false)
+                @Suppress("DEPRECATION")
+                window.clearFlags(
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
+                )
+                // SHOW_WHEN_LOCKED is intentionally retained only for the bounded,
+                // tappable black curtain; Android still owns the secure keyguard.
+                return true
+            }
+
+            override fun resumeFromDarkCurtain() {
+                if (LedController.isInteractive()) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+
             // Show the PIN/fingerprint prompt, then open the chat once unlocked.
             override fun dismissKeyguard(onCancelled: () -> Unit, then: () -> Unit) {
                 val km = getSystemService(KeyguardManager::class.java)
@@ -148,7 +167,9 @@ class AodActivity : Activity() {
         // Another activity (e.g. an incoming call) took over. Ignore the brief stop some ROMs
         // send while the screen is still turning on.
         val settled = resumedAt != 0L && System.currentTimeMillis() - resumedAt > 1500
-        if (!session.ended && settled && !isChangingConfigurations) session.end(EndReason.USER, lock = false)
+        if (!session.ended && (settled || session.darkCurtain) && !isChangingConfigurations) {
+            session.end(EndReason.USER, lock = false)
+        }
     }
 
     override fun onDestroy() {

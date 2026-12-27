@@ -649,6 +649,7 @@ class MainActivity : AppCompatActivity() {
         section(col, R.string.sec_gestures)
         ui.toggles(col, listOf(
             Toggle(getString(R.string.t_double_tap), "double_tap_wake", true, aodOn),
+            Toggle(getString(R.string.t_stay_dark_after_clear), "stay_dark_after_clear", false, aodOn),
             Toggle(getString(R.string.t_pocket), "proximity", true, aodOn),
             Toggle(getString(R.string.t_burn_in), "burn_in", true, aodOn),
         ))

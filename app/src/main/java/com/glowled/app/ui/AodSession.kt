@@ -54,7 +54,12 @@ class AodSession(
         /** Removes the window / finishes the activity. [lock] = also switch the screen off. */
         fun close(lock: Boolean)
 
-         /** Asks to unlock (when possible) and then runs [then]; default: run right away. */
+        /** Keep an already-on lock-screen activity black without holding the screen awake. */
+        fun enterDarkCurtain(): Boolean = false
+        /** Restore normal notification rendering in an already-on activity. */
+        fun resumeFromDarkCurtain() = Unit
+
+        /** Asks to unlock (when possible) and then runs [then]; default: run right away. */
         fun dismissKeyguard(onCancelled: () -> Unit = {}, then: () -> Unit) = then()
     }
 
@@ -92,6 +97,13 @@ class AodSession(
     var onFirstDraw: (() -> Unit)? = null
     private var sensorManager: SensorManager? = null
     private var receiverRegistered = false
+    var darkCurtain = false
+        private set
+    private var hadNotification = !NotificationStore.isEmpty()
+    private val curtainDeadline = Runnable {
+        DebugLog.add("Dark curtain: safety timeout; returning to keyguard, ${LedController.state()}")
+        end(EndReason.CLEARED, lock = false)
+    }
 
     private val storeListener: () -> Unit = { handler.post { onStoreChanged() } }
     private val timeout = Runnable { end(EndReason.TIMEOUT, lock = true) }
@@ -141,7 +153,7 @@ class AodSession(
                 Intent.ACTION_SCREEN_ON -> {
                     DebugLog.add("Light: screen came on")
                     panelOnAt = android.os.SystemClock.uptimeMillis()
-                    playEntrance()
+                    if (!darkCurtain) playEntrance()
                 }
             }
         }
@@ -266,13 +278,14 @@ class AodSession(
         }
         // Wait for the freshly bound strip to be laid out, so the newest icon's position is known.
         info.doOnLayout {
-            if (ended) return@doOnLayout
+            if (ended || darkCurtain) return@doOnLayout
             handler.removeCallbacks(hideInfo)
             info.prepareDrop()
             val tx = infoX + info.newestCenterX()
             val ty = infoY + info.iconCenterY()
             led.playDroplet(color, ty, targetX = tx) {
                 // The drop becomes the app icon.
+                if (darkCurtain || ended) return@playDroplet
                 info.popNewest()
                 if (!prefs.appInfoAlways) handler.postDelayed(hideInfo, INFO_MS)
             }
@@ -281,7 +294,7 @@ class AodSession(
 
     /** Ring grows out of the camera and fades in, then a droplet falls and the app strip appears. */
     private fun playEntrance() {
-        if (entrancePlayed || ended) return
+        if (entrancePlayed || ended || darkCurtain) return
         entrancePlayed = true
         intro?.cancel()
         intro = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -292,8 +305,10 @@ class AodSession(
             doOnEnd {
                 // Only drip into an app icon when there is one (not for e.g. a charging-only view).
                 val newest = NotificationStore.apps().firstOrNull()
-                if (!ended && (newest != null || preview)) dropIntoIcons(newest?.color ?: prefs.defaultColor)
-                armSettle()
+                if (!ended && !darkCurtain) {
+                    if (newest != null || preview) dropIntoIcons(newest?.color ?: prefs.defaultColor)
+                    armSettle()
+                }
             }
             start()
         }
@@ -472,6 +487,11 @@ class AodSession(
      * on its own (some do right after a notification wake). Wake it again, once.
      */
     private fun onScreenOff() {
+        if (darkCurtain) {
+            DebugLog.add("Dark curtain: OS turned display off; closing")
+            end(EndReason.SCREEN_OFF, lock = false)
+            return
+        }
         val sinceOn = android.os.SystemClock.uptimeMillis() - panelOnAt
         DebugLog.add("Light: screen went off" + if (panelOnAt > 0) " ${sinceOn} ms after it came on" else "")
         // Without Accessibility the activity must give the real keyguard back to Android
@@ -486,6 +506,10 @@ class AodSession(
     }
 
     fun restartAnimation() {
+        if (darkCurtain) {
+            onStoreChanged()
+            return
+        }
         led.configure(prefs, geometry(), currentColors()) // undoes an eco still ring
         updateMeters()
         updateAgeFade()
@@ -542,6 +566,11 @@ class AodSession(
                     val isTap = ev.eventTime - downTime < TAP_MAX_MS &&
                         abs(ev.rawX - downX) < slop && abs(ev.rawY - downY) < slop
                     if (isTap) {
+                        if (darkCurtain) {
+                            DebugLog.add("Dark curtain: user tap; returning to keyguard")
+                            end(EndReason.USER, lock = false)
+                            return@setOnTouchListener true
+                        }
                         val isDouble = ev.eventTime - lastTapTime < DOUBLE_TAP_MS &&
                             abs(ev.rawX - lastTapX) < slop * 2 && abs(ev.rawY - lastTapY) < slop * 2
                         if (isDouble) {
@@ -582,10 +611,30 @@ class AodSession(
 
     private fun onStoreChanged() {
         if (ended || unlockingRead) return
-        if (!preview && (!LedController.hasAodContent() || !prefs.enabled || !prefs.aodEnabled)) {
+        val hasNotification = !NotificationStore.isEmpty()
+        val hasContent = LedController.hasAodContent()
+        val enabled = prefs.enabled && prefs.aodEnabled
+        if (darkCurtain) {
+            if (!enabled || !prefs.stayDarkAfterClear || LedController.canTurnScreenOff() ||
+                !LedController.isInteractive() || !LedController.isLocked()) {
+                end(EndReason.CLEARED, lock = false)
+            } else if (hasContent) {
+                // New content while the panel is still on: restore the same host, never wake
+                // a sleeping display from a curtain. Screen-off/unlock already closes the host.
+                endDarkCurtain(hasNotification)
+            }
+            return
+        }
+        if (!preview && (!hasContent || !enabled)) {
+            if (DarkCurtainPolicy.shouldEnter(
+                    prefs.stayDarkAfterClear, preview, LedController.canTurnScreenOff(),
+                    hadNotification, hasNotification, hasContent, enabled,
+                    LedController.isInteractive(), LedController.isLocked(),
+                ) && beginDarkCurtain()) return
             end(EndReason.CLEARED, lock = true)
             return
         }
+        if (hasNotification) hadNotification = true
         led.configure(prefs, geometry(), currentColors())
         updateMeters()
         updateAgeFade()
@@ -605,10 +654,48 @@ class AodSession(
         }
     }
 
+    private fun beginDarkCurtain(): Boolean {
+        if (!host.enterDarkCurtain()) return false
+        darkCurtain = true
+        handler.removeCallbacksAndMessages(null)
+        intro?.cancel()
+        sensorManager?.unregisterListener(proximityListener)
+        sensorManager = null
+        peekPkg = null
+        peek.hide()
+        info.bind(emptyList())
+        led.visibility = View.GONE
+        info.visibility = View.GONE
+        peek.visibility = View.GONE
+        lastTapTime = 0L
+        DebugLog.add("Dark curtain: last notification cleared; released wake flags; waiting for OS sleep (max 20s), ${LedController.state()}")
+        handler.postDelayed(curtainDeadline, DarkCurtainPolicy.MAX_WAIT_MS)
+        return true
+    }
+
+    private fun endDarkCurtain(hasNotification: Boolean) {
+        handler.removeCallbacks(curtainDeadline)
+        darkCurtain = false
+        hadNotification = hasNotification
+        host.resumeFromDarkCurtain()
+        led.visibility = View.VISIBLE
+        led.intro = 1f
+        peek.visibility = View.GONE
+        newestTime = NotificationStore.newestTime()
+        DebugLog.add("Dark curtain: new content; resumed notification light without waking display")
+        restartAnimation()
+        handler.post(reconcileVisible)
+        if (prefs.burnIn) handler.postDelayed(burnIn, BURN_IN_MS)
+        if (prefs.proximity) startProximity()
+        if (prefs.ageFade) handler.postDelayed(ageTick, AGE_TICK_MS)
+        if (durationSec > 0) handler.postDelayed(timeout, durationSec * 1000L)
+    }
+
     // ---- pocket / face-down detection -----------------------------------------------------------
 
     private val proximityListener = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
+            if (darkCurtain || ended) return
             val near = e.values[0] < e.sensor.maximumRange.coerceAtMost(5f)
             if (near) {
                 // Virtual proximity sensors (many Xiaomi/Redmi phones) report a false "near" right

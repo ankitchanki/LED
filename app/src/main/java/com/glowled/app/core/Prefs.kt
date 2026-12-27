@@ -51,6 +51,7 @@ class Prefs(context: Context) {
     val aodBrightness get() = int("aod_brightness", 3).coerceIn(1, 100)
     val proximity get() = bool("proximity", true)
     val doubleTapWake get() = bool("double_tap_wake", true)
+    val stayDarkAfterClear get() = bool("stay_dark_after_clear", false)
     val showAppInfo get() = bool("show_app_info", true)
     val appInfoAlways get() = bool("app_info_always", false)
     /** Tap an app icon on the always-on screen to see who sent what. */
