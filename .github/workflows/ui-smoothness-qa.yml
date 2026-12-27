@@ -19,7 +19,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Label isolated debug application
+      - name: Configure optimized isolated QA application
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -27,26 +27,44 @@ jobs:
           s = p.read_text()
           before = '<string name="app_name" translatable="false">Glow LED</string>'
           assert s.count(before) == 1
-          p.write_text(s.replace(before, '<string name="app_name" translatable="false">Glow LED QA</string>'))
+          p.write_text(s.replace(before, '<string name="app_name" translatable="false">Glow LED QA 2</string>'))
+          p = Path('app/build.gradle.kts')
+          s = p.read_text()
+          anchor = '        debug {'
+          qa = '''        create("qa") {
+              initWith(getByName("release"))
+              applicationIdSuffix = ".uiqa"
+              versionNameSuffix = "-uiqa2"
+              signingConfig = signingConfigs.getByName("debug")
+              isMinifyEnabled = true
+              isShrinkResources = true
+              matchingFallbacks += "release"
+          }
+'''
+          assert s.count(anchor) == 1
+          p.write_text(s.replace(anchor, qa + anchor))
           PY
-      - name: Unit tests, lint and debug APK
-        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - name: Unit tests, lint and optimized QA APK
+        run: ./gradlew --no-daemon testQaUnitTest lintQa assembleQa
       - name: Verify isolated package and signature
         run: |
           set -euo pipefail
           mkdir -p qa
-          cp app/build/outputs/apk/debug/app-debug.apk qa/GlowLED-2.10.2-UI-Smoothness-QA.apk
+          APK=$(find app/build/outputs/apk/qa -type f -name '*.apk' -print -quit)
+          test -n "$APK"
+          cp "$APK" qa/GlowLED-2.10.2-UI-Smoothness-Optimized-QA2.apk
+          stat -c 'Optimized APK bytes: %s' qa/*.apk
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" verify --print-certs qa/*.apk | tee qa/signature.txt
           "$BT/aapt" dump badging qa/*.apk > qa/badging.txt
-          grep -F "package: name='com.glowled.app.debug'" qa/badging.txt | grep -F "versionName='2.10.2-debug'"
+          grep -F "package: name='com.glowled.app.uiqa'" qa/badging.txt | grep -F "versionName='2.10.2-uiqa2'"
           unzip -t qa/*.apk >/dev/null
           sha256sum qa/*.apk | tee qa/SHA256SUMS.txt
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
           from pathlib import Path
           totals = [0,0,0]
-          for f in Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml'):
+          for f in Path('app/build/test-results/testQaUnitTest').glob('TEST-*.xml'):
               r=ET.parse(f).getroot()
               for i,k in enumerate(('tests','failures','errors')): totals[i] += int(r.get(k,0))
           print(f'Tests: {totals[0]}, failures: {totals[1]}, errors: {totals[2]}')
@@ -54,7 +72,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: GlowLED-UI-Smoothness-QA
+          name: GlowLED-UI-Smoothness-Optimized-QA2
           path: qa/
           retention-days: 14
           if-no-files-found: error
