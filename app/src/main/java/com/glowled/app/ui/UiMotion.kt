@@ -18,6 +18,10 @@ internal object UiMotion {
     fun alphaAtSwipe(position: Float): Float =
         1f - abs(position).coerceIn(0f, 1f) * 0.12f
 
+    /** Leave a separate lane above the label; grow for accessibility font sizes. */
+    fun setupTabHeightDp(fontScale: Float): Int =
+        48 + (28f * (fontScale - 1f).coerceAtLeast(0f)).toInt()
+
     fun nextStep(current: Int, delta: Int, count: Int): Int =
         if (count <= 0) 0 else (current + delta).coerceIn(0, count - 1)
 }

@@ -92,6 +92,14 @@ class MainActivity : AppCompatActivity() {
     /** Full-screen, touch-through layer that draws the ring on the phone's real camera cutout. */
     private lateinit var cameraLed: LedView
     private var introAnim: ValueAnimator? = null
+    private var lastCameraGeometry: Geometry? = null
+    private var themeRecreationPending = false
+    /** One follow-up after insets/layout settle; never repeatedly resolve geometry on every frame. */
+    private val cameraGeometryRefresh = Runnable { configureCameraLed() }
+    private val cameraPreDraw = android.view.ViewTreeObserver.OnPreDrawListener {
+        if (::cameraLed.isInitialized && cameraLed.visibility == View.VISIBLE) cameraLed.syncScreenOrigin()
+        true
+    }
     private lateinit var pager: ViewPager2
     private lateinit var tabs: TabLayout
     private lateinit var ui: SettingsUi
@@ -128,6 +136,10 @@ class MainActivity : AppCompatActivity() {
         // Night-mode changes rebuild the Activity. Do not do expensive preview work against
         // the old palette while AppCompat is replacing its window.
         if (key == "app_theme") {
+            themeRecreationPending = UiMotion.changesPalette(
+                prefs.appTheme, renderedDark,
+                !applicationContext.resources.getBoolean(R.bool.light_bars),
+            )
             applyAppTheme(prefs.appTheme)
             return@OnSharedPreferenceChangeListener
         }
@@ -157,10 +169,8 @@ class MainActivity : AppCompatActivity() {
         pageScrollPositions = savedInstanceState?.getIntArray(KEY_PAGE_SCROLL)
             ?.takeIf { it.size == PAGE_COUNT } ?: IntArray(PAGE_COUNT)
         LedController.init(this)
-        setContentView(R.layout.activity_main)
-        window.setBackgroundDrawableResource(R.color.background)
-        preferMaxRefreshRate()
-        // Draw into the camera cutout area so the ring can surround the real camera.
+        // Configure cutout access before inflating content, so the first camera layout
+        // does not occur in a provisional window below the status bar.
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -168,20 +178,36 @@ class MainActivity : AppCompatActivity() {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+        setContentView(R.layout.activity_main)
+        window.setBackgroundDrawableResource(R.color.background)
+        preferMaxRefreshRate()
         cameraLed = LedView(this).apply {
             useScreenCoords = true
+            trackScreenOrigin = true
+            visibility = View.INVISIBLE
             uncapped = true
             isClickable = false
             isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        findViewById<FrameLayout>(android.R.id.content).addView(cameraLed, FrameLayout.LayoutParams(-1, -1))
-        cameraLed.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> configureCameraLed() }
+        // The camera preview belongs to the window, not a sliding settings page or ReachLayout.
+        findViewById<FrameLayout>(android.R.id.content).addView(
+            cameraLed, FrameLayout.LayoutParams(-1, -1, Gravity.TOP or Gravity.START),
+        )
+        cameraLed.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            configureCameraLed()
+            requestCameraGeometryRefresh()
+        }
+        cameraLed.doOnPreDraw { configureCameraLed() }
+        window.decorView.viewTreeObserver.addOnPreDrawListener(cameraPreDraw)
 
         master = findViewById(R.id.master)
         status = findViewById(R.id.status)
         pager = findViewById(R.id.pager)
         tabs = findViewById(R.id.tabs)
+        tabs.layoutParams = tabs.layoutParams.apply {
+            height = dp(UiMotion.setupTabHeightDp(resources.configuration.fontScale))
+        }
         ui = SettingsUi(this, prefs.sp)
         ui.onScroll = { tuckTestPill() }
 
@@ -296,20 +322,22 @@ class MainActivity : AppCompatActivity() {
             pill.requestLayout()
             baseClearance = bars.bottom + dp(PILL_GAP_DP) + pillHeight + dp(8)
             ui.setBottomClearance(baseClearance + if (::reach.isInitialized && reach.isOpen) reach.reachHeight else 0)
+            requestCameraGeometryRefresh()
             insets
         }
     }
 
     override fun onResume() {
         super.onResume()
-        LedController.appInForeground = true
-        LedController.updateOverlay() // our own preview replaces the screen-on ring meanwhile
+        themeRecreationPending = false
+        LedController.appPreviewResumed() // retain exclusive camera preview ownership across recreation
         master.isChecked = prefs.enabled
         arrowsSub?.text = arrowsText()
         unknownSub?.text = unknownText()
         updateSub?.text = updateText()
         buildSetup()
         refreshLive()
+        requestCameraGeometryRefresh()
         LedController.addListener(storeListener)
         NotifyListenerService.forceReconnect(this)
         if (suppressResumeIntro) {
@@ -330,18 +358,30 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        LedController.appInForeground = false
-        LedController.updateOverlay()
+        val handoff = isChangingConfigurations || themeRecreationPending
+        LedController.appPreviewPaused(handoff)
         LedController.removeListener(storeListener)
         introAnim?.cancel()
+        cameraLed.removeCallbacks(cameraGeometryRefresh)
+        if (handoff) cameraLed.intro = 1f
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        goEdgeToEdge()
         configureCameraLed()
+        requestCameraGeometryRefresh()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) requestCameraGeometryRefresh()
     }
 
     override fun onDestroy() {
+        val observer = window.decorView.viewTreeObserver
+        if (observer.isAlive) observer.removeOnPreDrawListener(cameraPreDraw)
+        if (::cameraLed.isInitialized) cameraLed.removeCallbacks(cameraGeometryRefresh)
         tutorialDialog?.dismiss()
         tutorialDialog = null
         prefs.sp.unregisterOnSharedPreferenceChangeListener(prefsListener)
@@ -357,12 +397,31 @@ class MainActivity : AppCompatActivity() {
      * Puts the live preview on the phone's real camera: auto-detected cutout (or the saved camera
      * position), in screen coordinates. Hidden in landscape and when Glow LED is switched off.
      */
+    private fun requestCameraGeometryRefresh() {
+        if (!::cameraLed.isInitialized || isFinishing || isDestroyed) return
+        cameraLed.removeCallbacks(cameraGeometryRefresh)
+        cameraLed.postOnAnimation(cameraGeometryRefresh)
+    }
+
     private fun configureCameraLed() {
-        if (!::cameraLed.isInitialized) return
-        val show = prefs.enabled && (CutoutGeometry.isPortrait(this) || prefs.style.isEdge)
-        cameraLed.visibility = if (show) View.VISIBLE else View.INVISIBLE
-        if (!show) return
-        cameraLed.configure(prefs, CutoutGeometry.resolve(this, prefs), cameraColors())
+        if (!::cameraLed.isInitialized || isFinishing || isDestroyed) return
+        if (!prefs.enabled || (!CutoutGeometry.isPortrait(this) && !prefs.style.isEdge)) {
+            cameraLed.visibility = View.INVISIBLE
+            return
+        }
+        // No cutout lookup or fallback is persisted from a transient zero-sized window.
+        // A provisional display metric must not replace the user's calibrated camera.
+        if (cameraLed.width <= 0 || cameraLed.height <= 0) return
+        val size = CutoutGeometry.naturalSize(this)
+        val resolved = if (size.x > 0 && size.y > 0) {
+            CutoutGeometry.resolve(this, prefs).takeIf {
+                com.glowled.app.view.LedViewport.usableGeometry(it.cx, it.cy, it.w, it.h)
+            }
+        } else null
+        if (resolved != null) lastCameraGeometry = resolved
+        val geometry = lastCameraGeometry ?: return
+        cameraLed.configure(prefs, geometry, cameraColors())
+        cameraLed.visibility = View.VISIBLE
     }
 
     /** The ring grows out of the camera and fades in (same entrance as the always-on screen). */
@@ -1052,7 +1111,13 @@ class MainActivity : AppCompatActivity() {
         tabs.getTabAt(0)?.let { tab ->
             if (setupIncomplete) tab.orCreateBadge.apply {
                 backgroundColor = getColor(R.color.warn)
+                badgeTextColor = getColor(R.color.black)
                 number = countable.size - done
+                // Material 3 aligns badges to the anchor's edge: position the whole
+                // badge just above the end of the Setup label, not through its letters.
+                badgeGravity = com.google.android.material.badge.BadgeDrawable.TOP_END
+                verticalOffsetWithText = -dp(1)
+                horizontalOffsetWithText = dp(8)
             } else tab.removeBadge()
         }
         // Setup may not have been inflated yet; its badge is still current.

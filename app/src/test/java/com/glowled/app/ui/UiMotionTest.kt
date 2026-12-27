@@ -19,6 +19,13 @@ class UiMotionTest {
         assertEquals(0.88f, UiMotion.alphaAtSwipe(5f), 0.001f)
     }
 
+    @Test fun badgeLaneGrowsForLargeText() {
+        assertEquals(48, UiMotion.setupTabHeightDp(1f))
+        assertEquals(48, UiMotion.setupTabHeightDp(0.85f))
+        assertTrue(UiMotion.setupTabHeightDp(1.5f) > 48)
+        assertEquals(76, UiMotion.setupTabHeightDp(2f))
+    }
+
     @Test fun tutorialNavigationStaysInBounds() {
         assertEquals(0, UiMotion.nextStep(0, -1, 8))
         assertEquals(1, UiMotion.nextStep(0, 1, 8))

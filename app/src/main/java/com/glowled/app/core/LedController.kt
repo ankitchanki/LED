@@ -78,6 +78,25 @@ object LedController {
     @Volatile
     var appInForeground = false
 
+    /** Retain preview ownership during an Activity replacement, but never indefinitely if
+     * the user backgrounds the app during a theme switch. The next onResume cancels it. */
+    private val finishPreviewHandoff = Runnable {
+        appInForeground = false
+        updateOverlay()
+    }
+
+    fun appPreviewResumed() {
+        main.removeCallbacks(finishPreviewHandoff)
+        appInForeground = true
+        updateOverlay()
+    }
+
+    fun appPreviewPaused(recreating: Boolean) {
+        main.removeCallbacks(finishPreviewHandoff)
+        if (recreating && appInForeground) main.postDelayed(finishPreviewHandoff, 900L)
+        else finishPreviewHandoff.run()
+    }
+
     /** Set when an AOD session ended (timeout / user) so we don't relight for the same notifications. */
     private var suppressed = false
     private var ourWakeUntil = 0L
