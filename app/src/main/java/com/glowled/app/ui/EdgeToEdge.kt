@@ -16,10 +16,12 @@ import com.google.android.material.appbar.MaterialToolbar
  * Transparent system bars so the UI flows under the status and navigation bars; light icons on the
  * dark theme, dark icons on the light theme.
  */
-fun AppCompatActivity.goEdgeToEdge() = enableEdgeToEdge(
-    statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
-    navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
-)
+fun AppCompatActivity.goEdgeToEdge() {
+    val light = resources.getBoolean(R.bool.light_bars)
+    val style = if (light) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+    else SystemBarStyle.dark(Color.TRANSPARENT)
+    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+}
 
 /**
  * Asks for the display's fastest refresh rate (e.g. 120 Hz) while this screen is open. Some ROMs

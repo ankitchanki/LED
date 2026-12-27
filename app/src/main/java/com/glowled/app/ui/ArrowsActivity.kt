@@ -71,8 +71,8 @@ class ArrowsActivity : AppCompatActivity() {
     private var iconColor = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        goEdgeToEdge()
         super.onCreate(savedInstanceState)
+        goEdgeToEdge()
         LedController.init(this)
         setContentView(R.layout.activity_sub)
         preferMaxRefreshRate()

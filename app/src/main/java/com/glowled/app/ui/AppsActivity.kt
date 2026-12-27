@@ -38,8 +38,8 @@ class AppsActivity : AppCompatActivity() {
     private val adapter = Adapter()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        goEdgeToEdge()
         super.onCreate(savedInstanceState)
+        goEdgeToEdge()
         LedController.init(this)
         setContentView(R.layout.activity_apps)
         preferMaxRefreshRate()

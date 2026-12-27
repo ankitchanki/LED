@@ -48,6 +48,13 @@ class ShowcaseView(context: Context, private val apps: List<NotificationStore.Ap
     private val dots = LinearLayout(context)
 
     private var scene = 0
+    val sceneIndex: Int get() = scene
+
+    /** Called before attaching a recreated preview. Do not reset to the first scene. */
+    fun restoreScene(index: Int) {
+        if (!running) scene = index.coerceIn(0, Scene.entries.lastIndex)
+    }
+
     private var running = false
     private var anim: ValueAnimator? = null
     private val next = Runnable { show((scene + 1) % Scene.entries.size) }

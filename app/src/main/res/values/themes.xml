@@ -40,6 +40,11 @@
         <item name="android:backgroundDimAmount">0.35</item>
     </style>
 
+    <!-- The tutorial scrolls inside one static card; avoid expensive decor blur behind it. -->
+    <style name="ThemeOverlay.GlowLED.Tutorial" parent="ThemeOverlay.GlowLED.Dialog">
+        <item name="android:backgroundDimAmount">0.40</item>
+    </style>
+
     <style name="GlowCard" parent="Widget.Material3.CardView.Filled">
         <item name="cardBackgroundColor">@color/surface</item>
         <item name="cardCornerRadius">24dp</item>

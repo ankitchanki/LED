@@ -111,7 +111,8 @@ object LedController {
         syncBatteryWatch()
         refreshAll()
     }
-    private val prefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+    private val prefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "app_theme") return@OnSharedPreferenceChangeListener
         main.removeCallbacks(prefsChanged)
         main.postDelayed(prefsChanged, 150)
     }

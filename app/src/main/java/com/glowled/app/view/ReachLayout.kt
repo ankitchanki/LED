@@ -38,6 +38,9 @@ class ReachLayout @JvmOverloads constructor(context: Context, attrs: AttributeSe
 
     var onReachChanged: ((Boolean) -> Unit)? = null
 
+    /** Invoked before revealing the preview for the first time, including a partial drag. */
+    var onReveal: (() -> Unit)? = null
+
     /** How far the settings are down after each motion (0 = closed). */
     var onReachHeight: ((Int) -> Unit)? = null
 
@@ -141,6 +144,15 @@ class ReachLayout @JvmOverloads constructor(context: Context, attrs: AttributeSe
 
     fun close() = animateTo(false)
 
+    /** Used after recreation, when the settings were already down before the theme changed. */
+    fun restoreOpen() {
+        anim?.cancel()
+        isOpen = true
+        setReach(maxReach)
+        onReachHeight?.invoke(maxReach)
+        onReachChanged?.invoke(true)
+    }
+
     private fun animateTo(open: Boolean) {
         anim?.cancel()
         val target = if (open) maxReach else 0
@@ -187,6 +199,7 @@ class ReachLayout @JvmOverloads constructor(context: Context, attrs: AttributeSe
         }
         // Show the part of the space the settings have uncovered, anchored to its bottom edge, so it
         // slides in with them.
+        if (o.visibility != View.VISIBLE) onReveal?.invoke()
         val full = o.height.takeIf { it > 0 } ?: maxReach
         o.translationY = overlayTop().toFloat() - (full - h)
         clip.set(0, full - h, o.width, full)
