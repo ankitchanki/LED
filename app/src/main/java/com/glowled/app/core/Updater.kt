@@ -27,7 +27,7 @@ object Updater {
     private const val APK_NAME = "GlowLED-latest.apk"
     const val ACTION_INSTALL_STATUS = "com.glowled.app.UPDATE_INSTALL_STATUS"
     /** SHA-256 of the Glow LED release signing certificate; updates must carry it. */
-    private const val RELEASE_SHA256 = "5d04de1a96a80107ec87658382b063f15c53cfea8043f554a339f285fe0c5023"
+    private const val RELEASE_SHA256 = "6e79a0bc79618c7068fc6a295620e21880ef526f2a55d88486a8eb9b53b38a37"
 
     // Last result, kept in prefs so the Settings row and the notification can show it.
     const val K_LATEST = "update_latest"

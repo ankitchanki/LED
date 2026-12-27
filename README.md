@@ -126,8 +126,9 @@ direction. The icon sits in a small gap at the bottom of the ring, in the ring's
    *Unrestricted battery*, and on Xiaomi/OPPO/vivo and similar *Autostart*. *Accessibility* is optional.
 3. **Style → Camera position → Auto-detect**, then tap the floating **Test** pill and turn the screen off.
 
-Later versions install from **Settings → Updates**, inside the app. Every APK is signed with the
-official key (SHA-256 `5D:04:DE:1A…0C:50:23`), so updates keep your settings.
+**Updating from v2.10.1 or earlier? The signing key changes in v2.10.2.** Back up your settings first (Settings → Back up), save the JSON to Downloads and verify it exists, uninstall the old app, manually install the new APK from GitHub, then Settings → Restore. Regrant Android permissions. Do not uninstall before backing up.
+
+Future releases can install from **Settings → Updates** using the new signing certificate (SHA-256 `6E:79:A0:BC…8A:37`), preserving settings.
 
 <details>
 <summary><b>"App blocked to protect your device" (Play Protect)</b></summary>
@@ -156,8 +157,8 @@ Glow LED → ⋮ → Allow restricted settings*, then try again.
 <summary><b>"App not installed" when updating</b></summary>
 <br/>
 
-Your phone has an early build signed with a different key (v1.0.0–v1.2.0). Back up your settings
-(*Settings → Back up*), uninstall Glow LED, install the latest APK and restore. Only needed once.
+Your installed build may use the old signing key. Back up your settings
+(*Settings → Back up*), verify the backup file outside the app, uninstall Glow LED, install the latest APK and restore. Regrant permissions. Only needed once.
 
 </details>
 
