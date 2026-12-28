@@ -1,12 +1,12 @@
-name: Glow LED ColorOS and UI QA 4
+name: Glow LED ColorOS and UI QA 5
 on:
   push:
-    branches: [feature/coloros-dark-curtain-qa4]
+    branches: [feature/coloros-native-tap-qa5]
     paths: ['.github/workflows/ui-smoothness-qa.yml', 'app/src/**']
 permissions:
   contents: read
 concurrency:
-  group: glowled-coloros-dark-curtain-qa4
+  group: glowled-coloros-native-tap-qa5
   cancel-in-progress: true
 jobs:
   verify:
@@ -27,14 +27,14 @@ jobs:
           s = p.read_text()
           before = '<string name="app_name" translatable="false">Glow LED</string>'
           assert s.count(before) == 1
-          p.write_text(s.replace(before, '<string name="app_name" translatable="false">Glow LED QA 4</string>'))
+          p.write_text(s.replace(before, '<string name="app_name" translatable="false">Glow LED QA 5</string>'))
           p = Path('app/build.gradle.kts')
           s = p.read_text()
           anchor = '        debug {'
           qa = '''        create("qa") {
               initWith(getByName("release"))
-              applicationIdSuffix = ".uiqa4"
-              versionNameSuffix = "-uiqa4"
+              applicationIdSuffix = ".uiqa5"
+              versionNameSuffix = "-uiqa5"
               signingConfig = signingConfigs.getByName("debug")
               isMinifyEnabled = true
               isShrinkResources = true
@@ -52,12 +52,12 @@ jobs:
           mkdir -p qa
           APK=$(find app/build/outputs/apk/qa -type f -name '*.apk' -print -quit)
           test -n "$APK"
-          cp "$APK" qa/GlowLED-2.10.2-ColorOS-Optimized-QA4.apk
+          cp "$APK" qa/GlowLED-2.10.2-ColorOS-Optimized-QA5.apk
           stat -c 'Optimized APK bytes: %s' qa/*.apk
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" verify --print-certs qa/*.apk | tee qa/signature.txt
           "$BT/aapt" dump badging qa/*.apk > qa/badging.txt
-          grep -F "package: name='com.glowled.app.uiqa4'" qa/badging.txt | grep -F "versionName='2.10.2-uiqa4'"
+          grep -F "package: name='com.glowled.app.uiqa5'" qa/badging.txt | grep -F "versionName='2.10.2-uiqa5'"
           unzip -t qa/*.apk >/dev/null
           sha256sum qa/*.apk | tee qa/SHA256SUMS.txt
           python3 - <<'PY'
@@ -72,14 +72,14 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: GlowLED-ColorOS-Optimized-QA4
+          name: GlowLED-ColorOS-Optimized-QA5
           path: qa/
           retention-days: 14
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GlowLED-ColorOS-QA4-Reports
+          name: GlowLED-ColorOS-QA5-Reports
           path: |
             app/build/test-results/
             app/build/reports/

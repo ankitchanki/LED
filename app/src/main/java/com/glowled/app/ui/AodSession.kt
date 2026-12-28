@@ -549,6 +549,7 @@ class AodSession(
     private var downTime = 0L
     private var downX = 0f
     private var downY = 0f
+    private var nativeTapCandidate = false
     private val singleTap = Runnable {
         // Tap on the black area: close the peek card, or bring the app icons back.
         if (peek.isShowing()) hidePeek() else showInfo()
@@ -561,13 +562,43 @@ class AodSession(
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downTime = ev.eventTime; downX = ev.rawX; downY = ev.rawY
+                    nativeTapCandidate = ev.pointerCount == 1
                 }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(ev.rawX - downX) >= slop || abs(ev.rawY - downY) >= slop) {
+                        nativeTapCandidate = false
+                    }
+                }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> nativeTapCandidate = false
                 MotionEvent.ACTION_UP -> {
                     val isTap = ev.eventTime - downTime < TAP_MAX_MS &&
                         abs(ev.rawX - downX) < slop && abs(ev.rawY - downY) < slop
                     if (isTap) {
                         if (darkCurtain) {
                             DebugLog.add("Dark curtain: user tap; returning to keyguard")
+                            end(EndReason.USER, lock = false)
+                            return@setOnTouchListener true
+                        }
+                        // On the opaque non-Accessibility host the system fingerprint UI is
+                        // behind our window. Only an explicit blank-area tap may hand the screen
+                        // back. Icon/card children still handle their own gestures; a tap outside
+                        // an open peek retains the usual hide-peek behavior.
+                        if (NativeLockTapPolicy.shouldHandOff(
+                                enabled = prefs.singleTapLockscreen,
+                                uninterruptedTap = nativeTapCandidate,
+                                preview = preview,
+                                activityHost = context is android.app.Activity,
+                                canTurnScreenOff = LedController.canTurnScreenOff(),
+                                locked = LedController.isLocked(),
+                                interactive = LedController.isInteractive(),
+                                hasNotification = !NotificationStore.isEmpty(),
+                                peekOpen = peek.isShowing(),
+                                unlockingRead = unlockingRead,
+                                ended = ended,
+                            )) {
+                            handler.removeCallbacks(singleTap)
+                            lastTapTime = 0L
+                            DebugLog.add("Notification light: user single tap; returning to native keyguard")
                             end(EndReason.USER, lock = false)
                             return@setOnTouchListener true
                         }
