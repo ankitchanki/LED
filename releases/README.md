@@ -1,45 +1,45 @@
 # Download Glow LED
 
-| File | What it is |
+**Current downloads:** use [the latest stable GitHub release](https://github.com/ankitchanki/LED/releases/latest) and its [GlowLED-latest.apk asset](https://github.com/ankitchanki/LED/releases/latest/download/GlowLED-latest.apk). Each stable release includes its versioned APK and SHA-256 checksums.
+
+The APKs stored in this repository folder are **historical v2.10.1 files**, not the current release:
+
+| Historical file | Description |
 |---|---|
-| [`GlowLED-latest.apk`](GlowLED-latest.apk) | Always the newest version. **Download this one.** |
-| `GlowLED-v2.10.1.apk` | The same build, named by version. |
-| [`SHA256SUMS.txt`](SHA256SUMS.txt) | Checksums, if you want to verify the download. |
+| [`GlowLED-latest.apk`](GlowLED-latest.apk) | Historical v2.10.1 APK; despite its filename, it is not the latest stable release. |
+| [`GlowLED-v2.10.1.apk`](GlowLED-v2.10.1.apk) | Historical versioned APK. |
+| [`SHA256SUMS.txt`](SHA256SUMS.txt) | Checksums for these historical files only. |
 
-## ✅ This is a signed build
-
-Every APK in this folder is signed with the official Glow LED release key:
+The older files are signed with the pre-migration certificate:
 
 ```
 SHA-256: 5D:04:DE:1A:96:A8:01:07:EC:87:65:83:82:B0:63:F1:5C:53:CF:EA:80:43:F5:54:A3:39:F2:85:FE:0C:50:23
 ```
 
-Android only installs an update over an app signed with the **same** key. All builds here use
-this key, so **from now on every new version installs straight over the old one** and keeps
-your settings.
+From v2.10.2, stable releases use this certificate:
+
+```
+SHA-256: 6E:79:A0:BC:79:61:8C:70:68:FC:6A:29:56:20:E2:18:80:EF:52:6F:2A:55:D8:84:86:A8:EB:9B:53:B3:8A:37
+```
 
 ## Install or update
 
-1. Download **`GlowLED-latest.apk`** (on GitHub tap the file, then **Download raw file** / the ⬇ icon).
-2. Open it and tap **Install** (or **Update**). Allow "Install unknown apps" for your browser or
-   file manager if asked.
+1. Download the APK from the [latest stable GitHub release](https://github.com/ankitchanki/LED/releases/latest), not the files above.
+2. Open it and tap **Install** (or **Update**). Allow installation from your browser or file manager if needed.
 3. Open Glow LED and follow the **Setup** tab.
 
-## "App not installed" / "Invalid package" / "Package conflicts"?
+For installs already on v2.10.2 or a later release signed with the same key, **Settings → Updates** can install newer versions while preserving settings.
 
-This happens **only once**, if the Glow LED on your phone came from an older build signed with a
-different key (the early v1.0.0–v1.2.0 GitHub releases). Fix it like this:
+## Upgrading from v2.10.1 or earlier
 
-1. *(Optional)* Save your settings first: Glow LED → **Settings** tab → **Back up settings**.
-2. Uninstall the old app: long-press the **Glow LED** icon → **App info** → **Uninstall**
-   (or *Settings → Apps → Glow LED → Uninstall*).
-3. Install `GlowLED-latest.apk` again.
-4. *(Optional)* Glow LED → **Settings** → **Restore settings** and pick the file you saved.
+The signing certificate changed in v2.10.2. Android cannot install current releases over the old signing key. Follow the one-time migration:
 
-After this one-time reinstall, every future update installs over it normally.
+1. In the old app, open **Settings → Back up** and save the JSON outside the app. Verify the backup exists before proceeding.
+2. Uninstall the old app only after confirming the backup. Uninstalling deletes its local app data.
+3. Install the latest stable APK from GitHub manually.
+4. In the new app, open **Settings → Restore** and select the saved backup. Regrant Notification access, overlay, battery/autostart and Accessibility (if used).
 
-**Updating:** from v2.8.0 on, Glow LED → **Settings → Updates** downloads and installs new versions
-itself (it only accepts files signed with the official key).
+See the [v2.10.2 release notes](https://github.com/ankitchanki/LED/releases/tag/v2.10.2) for the original migration instructions.
 
 ## Android 13+ "Restricted setting"
 
@@ -50,5 +50,5 @@ it: *App info → ⋮ (top right) → Allow restricted settings*.
 
 Play Protect's fraud protection (India and some other countries) blocks apps installed from a
 browser or file manager when they ask for Notification access, which Glow LED needs. Install with
-`adb install GlowLED-latest.apk` from a computer, or pause *Play Store → profile → Play Protect →
+`adb install /path/to/GlowLED-latest.apk` from a computer, or pause *Play Store → profile → Play Protect →
 ⚙ → Scan apps with Play Protect*, install, and turn it back on right away.
