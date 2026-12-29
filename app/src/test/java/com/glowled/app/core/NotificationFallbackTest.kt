@@ -29,6 +29,29 @@ class NotificationFallbackTest {
         assertFalse(NotificationStore.replaceAll(listOf(entry("key", 2, false))))
     }
 
+    @Test fun dismissOnlySuppressesConfirmedOldGenerations() {
+        val gate = DismissedNotifications()
+        gate.request("key", 42L, 100L)
+        assertFalse(gate.isConfirmedStale("key", 42L, 110L))
+        gate.confirmAbsent(setOf("key"), 120L)
+        assertFalse(gate.isConfirmedStale("key", 42L, 130L))
+        gate.confirmAbsent(emptySet(), 140L, checked = setOf("other"))
+        assertFalse(gate.isConfirmedStale("key", 42L, 150L))
+        gate.confirmAbsent(emptySet(), 160L)
+        assertTrue(gate.isConfirmedStale("key", 42L, 170L))
+        assertFalse(gate.isConfirmedStale("key", 43L, 180L))
+        assertFalse(gate.isConfirmedStale("key", 42L, 30_101L))
+    }
+
+    @Test fun lateRemovalDoesNotConfirmNewerDismissRequest() {
+        val gate = DismissedNotifications()
+        gate.request("key", 42L, 100L)
+        gate.confirmRemoved("key", 41L, 110L)
+        assertFalse(gate.isConfirmedStale("key", 42L, 120L))
+        gate.confirmRemoved("key", 42L, 130L)
+        assertTrue(gate.isConfirmedStale("key", 42L, 140L))
+    }
+
     @Test fun swipeRequiresClearHorizontalMovementInEitherDirection() {
         assertTrue(PeekSwipe.isHorizontal(60f, 6f, 48f))
         assertTrue(PeekSwipe.isHorizontal(-60f, -6f, 48f))

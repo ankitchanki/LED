@@ -42,6 +42,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import androidx.core.view.doOnLayout
+import androidx.core.view.doOnPreDraw
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
@@ -90,6 +92,14 @@ class MainActivity : AppCompatActivity() {
     /** Full-screen, touch-through layer that draws the ring on the phone's real camera cutout. */
     private lateinit var cameraLed: LedView
     private var introAnim: ValueAnimator? = null
+    private var lastCameraGeometry: Geometry? = null
+    private var themeRecreationPending = false
+    /** One follow-up after insets/layout settle; never repeatedly resolve geometry on every frame. */
+    private val cameraGeometryRefresh = Runnable { configureCameraLed() }
+    private val cameraPreDraw = android.view.ViewTreeObserver.OnPreDrawListener {
+        if (::cameraLed.isInitialized && cameraLed.visibility == View.VISIBLE) cameraLed.syncScreenOrigin()
+        true
+    }
     private lateinit var pager: ViewPager2
     private lateinit var tabs: TabLayout
     private lateinit var ui: SettingsUi
@@ -99,7 +109,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var setupProgress: TextView
     private lateinit var setupBar: LinearProgressIndicator
     private lateinit var reach: ReachLayout
-    private var pageViews: List<View> = emptyList()
+    private var pageViews: MutableList<View?> = mutableListOf()
+    private var pageScrollPositions = IntArray(PAGE_COUNT)
+    private var tutorialDialog: androidx.appcompat.app.AlertDialog? = null
+    private var suppressResumeIntro = false
+    private var renderedDark = true
     private val meterPreviewEnd = Runnable { setMeters(null, 0) }
     /** Live preview of the screen-off light in the one-handed space. */
     private var showcase: com.glowled.app.view.ShowcaseView? = null
@@ -119,7 +133,19 @@ class MainActivity : AppCompatActivity() {
 
     // Any setting change re-renders the preview immediately.
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "style") styleAdapter.notifyItemRangeChanged(0, styleAdapter.itemCount)
+        // Night-mode changes rebuild the Activity. Do not do expensive preview work against
+        // the old palette while AppCompat is replacing its window.
+        if (key == "app_theme") {
+            themeRecreationPending = UiMotion.changesPalette(
+                prefs.appTheme, renderedDark,
+                !applicationContext.resources.getBoolean(R.bool.light_bars),
+            )
+            applyAppTheme(prefs.appTheme)
+            return@OnSharedPreferenceChangeListener
+        }
+        if (key == "style" && ::styleAdapter.isInitialized) {
+            styleAdapter.notifyItemRangeChanged(0, styleAdapter.itemCount)
+        }
         // A new method choice gets a fresh chance to use the flicker-free lock-screen window.
         if (key == "aod_method") prefs.sp.edit().remove(LedController.PREF_WINDOW_BLOCKED).apply()
         configureCameraLed()
@@ -127,7 +153,6 @@ class MainActivity : AppCompatActivity() {
             // Show what the setting does: on the real camera, and in the one-handed preview.
             cameraLed.playDropletBelow(prefs.defaultColor, DROP_PREVIEW_DP * density, retract = true)
         }
-        if (key == "app_theme") applyAppTheme(prefs.appTheme)
         // Visual feedback right on the camera when the look changes.
         if (key in REPLAY_KEYS) playCameraIntro()
         if (key != null && (key.startsWith("charge_") || key.startsWith("progress_") || key == "upload_color" || key == "download_color")) previewMeter(key)
@@ -135,12 +160,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        goEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Delegate has now applied the requested night configuration; system bar icon
+        // contrast must come from that configuration, not from the previous window.
+        goEdgeToEdge()
+        renderedDark = !resources.getBoolean(R.bool.light_bars)
+        suppressResumeIntro = savedInstanceState != null
+        pageScrollPositions = savedInstanceState?.getIntArray(KEY_PAGE_SCROLL)
+            ?.takeIf { it.size == PAGE_COUNT } ?: IntArray(PAGE_COUNT)
         LedController.init(this)
-        setContentView(R.layout.activity_main)
-        preferMaxRefreshRate()
-        // Draw into the camera cutout area so the ring can surround the real camera.
+        // Configure cutout access before inflating content, so the first camera layout
+        // does not occur in a provisional window below the status bar.
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -148,20 +178,36 @@ class MainActivity : AppCompatActivity() {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+        setContentView(R.layout.activity_main)
+        window.setBackgroundDrawableResource(R.color.background)
+        preferMaxRefreshRate()
         cameraLed = LedView(this).apply {
             useScreenCoords = true
+            trackScreenOrigin = true
+            visibility = View.INVISIBLE
             uncapped = true
             isClickable = false
             isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        findViewById<FrameLayout>(android.R.id.content).addView(cameraLed, FrameLayout.LayoutParams(-1, -1))
-        cameraLed.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> configureCameraLed() }
+        // The camera preview belongs to the window, not a sliding settings page or ReachLayout.
+        findViewById<FrameLayout>(android.R.id.content).addView(
+            cameraLed, FrameLayout.LayoutParams(-1, -1, Gravity.TOP or Gravity.START),
+        )
+        cameraLed.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            configureCameraLed()
+            requestCameraGeometryRefresh()
+        }
+        cameraLed.doOnPreDraw { configureCameraLed() }
+        window.decorView.viewTreeObserver.addOnPreDrawListener(cameraPreDraw)
 
         master = findViewById(R.id.master)
         status = findViewById(R.id.status)
         pager = findViewById(R.id.pager)
         tabs = findViewById(R.id.tabs)
+        tabs.layoutParams = tabs.layoutParams.apply {
+            height = dp(UiMotion.setupTabHeightDp(resources.configuration.fontScale))
+        }
         ui = SettingsUi(this, prefs.sp)
         ui.onScroll = { tuckTestPill() }
 
@@ -179,22 +225,40 @@ class MainActivity : AppCompatActivity() {
         }
 
         buildPages()
-        setupReach()
+        setupReach(savedInstanceState)
         prefs.sp.registerOnSharedPreferenceChangeListener(prefsListener)
         buildSetup()
+        // Restore the tab before the first pager layout, including on a theme/language change.
+        val selected = savedInstanceState?.getInt(KEY_PAGE_TAB, 0)
+            ?: if (setupIncomplete) 0 else 1
+        pager.setCurrentItem(selected.coerceIn(0, PAGE_COUNT - 1), false)
+
         val uiState = getSharedPreferences(UI_STATE, MODE_PRIVATE)
         if (savedInstanceState == null && !uiState.getBoolean("tutorial_seen", false)) {
-            // Shown once, however it is closed (Done, Close or tapping outside); More → Tutorial reopens it.
-            uiState.edit().putBoolean("tutorial_seen", true).apply()
-            window.decorView.post { showTutorial() }
+            // Wait for the home window to be laid out; the guide is a single stable dialog.
+            window.decorView.doOnPreDraw {
+                window.decorView.post {
+                    if (!isFinishing && !isDestroyed) {
+                        uiState.edit().putBoolean("tutorial_seen", true).apply()
+                        showTutorial()
+                    }
+                }
+            }
         }
-        // First run / something missing: open on Setup so the user sees what to do.
-        if (savedInstanceState == null && setupIncomplete) pager.setCurrentItem(0, false)
-        else if (savedInstanceState == null) pager.setCurrentItem(1, false)
+        // A palette change is not a new screen: give the new content a small, fast
+        // settle against the correctly coloured window, not a full-screen blank flash.
+        if (savedInstanceState != null &&
+            savedInstanceState.getBoolean(KEY_RENDERED_DARK, renderedDark) != renderedDark &&
+            ValueAnimator.areAnimatorsEnabled()
+        ) {
+            val content = findViewById<View>(R.id.root)
+            content.alpha = 0.9f
+            content.doOnPreDraw { it.animate().alpha(1f).setDuration(140L).start() }
+        }
     }
 
     /** One-handed mode: pull the settings down into thumb reach; back or a swipe up returns. */
-    private fun setupReach() {
+    private fun setupReach(savedState: Bundle?) {
         reach = findViewById(R.id.root)
         reach.overlay = findViewById(R.id.reachSpace)
         reach.overlayTop = { findViewById<View>(R.id.header).bottom }
@@ -204,7 +268,12 @@ class MainActivity : AppCompatActivity() {
         }
         onBackPressedDispatcher.addCallback(this, back)
         val state = getSharedPreferences(UI_STATE, MODE_PRIVATE)
-        buildReachPreview(findViewById(R.id.reachPreview))
+        val host = findViewById<FrameLayout>(R.id.reachPreview)
+        val restoredScene = savedState?.getInt(KEY_REACH_SCENE, 0) ?: 0
+        fun ensurePreview() {
+            if (showcase == null && !isDestroyed && !isFinishing) buildReachPreview(host, restoredScene)
+        }
+        reach.onReveal = { ensurePreview() }
         reach.movable = listOf(tabs, pager)
         // While open the pages sit lower, so they get as much extra room at the bottom to scroll.
         reach.onReachHeight = { h -> ui.setBottomClearance(baseClearance + h) }
@@ -213,13 +282,24 @@ class MainActivity : AppCompatActivity() {
             back.isEnabled = open
             state.edit().putBoolean(KEY_REACH_OPEN, open).apply()
         }
-        // Stay in one-handed mode if that's how the app was left.
-        if (state.getBoolean(KEY_REACH_OPEN, false)) reach.post { reach.open() }
+        // Restore reachability without replaying the full opening animation after a
+        // theme switch. Otherwise construct the expensive live showcase only after draw
+        // (or immediately if the user begins a pull before that).
+        val open = savedState?.getBoolean(KEY_REACH_OPEN) ?: state.getBoolean(KEY_REACH_OPEN, false)
+        if (open) {
+            reach.doOnLayout {
+                ensurePreview()
+                reach.restoreOpen()
+            }
+        } else {
+            reach.doOnPreDraw { reach.post { ensurePreview() } }
+        }
     }
 
     /** The one-handed space shows the "See it in action" showcase of every feature. */
-    private fun buildReachPreview(host: FrameLayout) {
+    private fun buildReachPreview(host: FrameLayout, scene: Int) {
         showcase = com.glowled.app.view.ShowcaseView(this, previewApps).also {
+            it.restoreScene(scene)
             host.addView(it, FrameLayout.LayoutParams(-1, -1))
         }
     }
@@ -242,39 +322,68 @@ class MainActivity : AppCompatActivity() {
             pill.requestLayout()
             baseClearance = bars.bottom + dp(PILL_GAP_DP) + pillHeight + dp(8)
             ui.setBottomClearance(baseClearance + if (::reach.isInitialized && reach.isOpen) reach.reachHeight else 0)
+            requestCameraGeometryRefresh()
             insets
         }
     }
 
     override fun onResume() {
         super.onResume()
-        LedController.appInForeground = true
-        LedController.updateOverlay() // our own preview replaces the screen-on ring meanwhile
+        themeRecreationPending = false
+        LedController.appPreviewResumed() // retain exclusive camera preview ownership across recreation
         master.isChecked = prefs.enabled
         arrowsSub?.text = arrowsText()
         unknownSub?.text = unknownText()
         updateSub?.text = updateText()
         buildSetup()
         refreshLive()
+        requestCameraGeometryRefresh()
         LedController.addListener(storeListener)
         NotifyListenerService.forceReconnect(this)
-        cameraLed.post { playCameraIntro() }
+        if (suppressResumeIntro) {
+            suppressResumeIntro = false
+            cameraLed.intro = 1f
+        } else cameraLed.post { playCameraIntro() }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (::pager.isInitialized) outState.putInt(KEY_PAGE_TAB, pager.currentItem)
+        pageViews.forEachIndexed { i, page -> if (page != null) pageScrollPositions[i] = page.scrollY }
+        outState.putIntArray(KEY_PAGE_SCROLL, pageScrollPositions.copyOf())
+        if (::reach.isInitialized) outState.putBoolean(KEY_REACH_OPEN, reach.isOpen)
+        outState.putInt(KEY_REACH_SCENE, showcase?.sceneIndex ?: 0)
+        outState.putBoolean(KEY_RENDERED_DARK, renderedDark)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onPause() {
         super.onPause()
-        LedController.appInForeground = false
-        LedController.updateOverlay()
+        val handoff = isChangingConfigurations || themeRecreationPending
+        LedController.appPreviewPaused(handoff)
         LedController.removeListener(storeListener)
         introAnim?.cancel()
+        cameraLed.removeCallbacks(cameraGeometryRefresh)
+        if (handoff) cameraLed.intro = 1f
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        goEdgeToEdge()
         configureCameraLed()
+        requestCameraGeometryRefresh()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) requestCameraGeometryRefresh()
     }
 
     override fun onDestroy() {
+        val observer = window.decorView.viewTreeObserver
+        if (observer.isAlive) observer.removeOnPreDrawListener(cameraPreDraw)
+        if (::cameraLed.isInitialized) cameraLed.removeCallbacks(cameraGeometryRefresh)
+        tutorialDialog?.dismiss()
+        tutorialDialog = null
         prefs.sp.unregisterOnSharedPreferenceChangeListener(prefsListener)
         super.onDestroy()
     }
@@ -288,12 +397,31 @@ class MainActivity : AppCompatActivity() {
      * Puts the live preview on the phone's real camera: auto-detected cutout (or the saved camera
      * position), in screen coordinates. Hidden in landscape and when Glow LED is switched off.
      */
+    private fun requestCameraGeometryRefresh() {
+        if (!::cameraLed.isInitialized || isFinishing || isDestroyed) return
+        cameraLed.removeCallbacks(cameraGeometryRefresh)
+        cameraLed.postOnAnimation(cameraGeometryRefresh)
+    }
+
     private fun configureCameraLed() {
-        if (!::cameraLed.isInitialized) return
-        val show = prefs.enabled && (CutoutGeometry.isPortrait(this) || prefs.style.isEdge)
-        cameraLed.visibility = if (show) View.VISIBLE else View.INVISIBLE
-        if (!show) return
-        cameraLed.configure(prefs, CutoutGeometry.resolve(this, prefs), cameraColors())
+        if (!::cameraLed.isInitialized || isFinishing || isDestroyed) return
+        if (!prefs.enabled || (!CutoutGeometry.isPortrait(this) && !prefs.style.isEdge)) {
+            cameraLed.visibility = View.INVISIBLE
+            return
+        }
+        // No cutout lookup or fallback is persisted from a transient zero-sized window.
+        // A provisional display metric must not replace the user's calibrated camera.
+        if (cameraLed.width <= 0 || cameraLed.height <= 0) return
+        val size = CutoutGeometry.naturalSize(this)
+        val resolved = if (size.x > 0 && size.y > 0) {
+            CutoutGeometry.resolve(this, prefs).takeIf {
+                com.glowled.app.view.LedViewport.usableGeometry(it.cx, it.cy, it.w, it.h)
+            }
+        } else null
+        if (resolved != null) lastCameraGeometry = resolved
+        val geometry = lastCameraGeometry ?: return
+        cameraLed.configure(prefs, geometry, cameraColors())
+        cameraLed.visibility = View.VISIBLE
     }
 
     /** The ring grows out of the camera and fades in (same entrance as the always-on screen). */
@@ -356,27 +484,42 @@ class MainActivity : AppCompatActivity() {
     // ---- pages -------------------------------------------------------------------------------
 
     private fun buildPages() {
-        val pages = listOf(
-            getString(R.string.tab_setup) to pageSetup(),
-            getString(R.string.tab_style) to pageStyle(),
-            getString(R.string.tab_off) to pageScreenOff(),
-            getString(R.string.tab_on) to pageScreenOn(),
-            getString(R.string.tab_alerts) to pageAlerts(),
-            getString(R.string.tab_battery) to pageBattery(),
-            getString(R.string.tab_log) to pageMore(),
+        val pages: List<Pair<Int, () -> View>> = listOf(
+            R.string.tab_setup to ::pageSetup,
+            R.string.tab_style to ::pageStyle,
+            R.string.tab_off to ::pageScreenOff,
+            R.string.tab_on to ::pageScreenOn,
+            R.string.tab_alerts to ::pageAlerts,
+            R.string.tab_battery to ::pageBattery,
+            R.string.tab_log to ::pageMore,
         )
-        pageViews = pages.map { it.second }
-        pager.adapter = PagesAdapter(pageViews)
-        pager.offscreenPageLimit = pages.size
-        TabLayoutMediator(tabs, pager) { tab, i -> tab.text = pages[i].first }.attach()
-        ui.refresh()
+        pageViews = MutableList(pages.size) { null }
+        // Inflate only the visible page and nearest neighbours. Keeping every settings
+        // view attached (including animated previews) made theme recreation expensive.
+        pager.adapter = PagesAdapter(pages.size) { position ->
+            pageViews[position] ?: pages[position].second.invoke().also { page ->
+                pageViews[position] = page
+                val scroll = pageScrollPositions[position]
+                if (scroll > 0) page.doOnLayout {
+                    it.scrollTo(0, scroll)
+                    // Restoring an expanded reach preview can increase the bottom clearance.
+                    // Finish restoration after that first inset/layout update as well.
+                    it.post { if (it.scrollY < scroll) it.scrollTo(0, scroll) }
+                }
+                ui.refresh()
+            }
+        }
+        pager.offscreenPageLimit = 1
+        pager.installSwipeMotion()
+        TabLayoutMediator(tabs, pager) { tab, i -> tab.setText(pages[i].first) }.attach()
     }
 
-    private class PagesAdapter(val pages: List<View>) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-        override fun getItemCount() = pages.size
+    private class PagesAdapter(private val count: Int, private val pageAt: (Int) -> View) :
+        RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun getItemCount() = count
         override fun getItemViewType(position: Int) = position
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
-            val v = pages[viewType]
+            val v = pageAt(viewType)
             (v.parent as? ViewGroup)?.removeView(v)
             v.layoutParams = ViewGroup.LayoutParams(-1, -1)
             return object : RecyclerView.ViewHolder(v) {}
@@ -422,6 +565,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding(dp(8), dp(6), dp(8), 0)
             })
         }
+        buildSetup()
         return page
     }
 
@@ -445,6 +589,7 @@ class MainActivity : AppCompatActivity() {
         section(col, R.string.sec_colour)
         swatches = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(2), 0, dp(2), 0) }
         buildSwatches()
+        updateSwatchSelection()
         col.addView(NestedScrollableHost(this).apply {
             addView(HorizontalScrollView(this@MainActivity).apply {
                 isHorizontalScrollBarEnabled = false
@@ -504,6 +649,8 @@ class MainActivity : AppCompatActivity() {
         section(col, R.string.sec_gestures)
         ui.toggles(col, listOf(
             Toggle(getString(R.string.t_double_tap), "double_tap_wake", true, aodOn),
+            Toggle(getString(R.string.t_single_tap_lockscreen), "single_tap_lockscreen", false, aodOn),
+            Toggle(getString(R.string.t_stay_dark_after_clear), "stay_dark_after_clear", false, aodOn),
             Toggle(getString(R.string.t_pocket), "proximity", true, aodOn),
             Toggle(getString(R.string.t_burn_in), "burn_in", true, aodOn),
         ))
@@ -685,24 +832,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTutorial() {
-        val sections = listOf(
-            R.string.tutorial_swipe, R.string.tutorial_test, R.string.tutorial_setup,
-            R.string.tutorial_styles, R.string.tutorial_transfers, R.string.tutorial_battery,
-            R.string.tutorial_messages, R.string.tutorial_power,
-        )
-        var step = 0
-        fun showStep() {
-            val dialog = MaterialAlertDialogBuilder(this)
-                .setTitle(getString(R.string.tutorial_step, step + 1, sections.size))
-                .setMessage(sections[step])
-                .setPositiveButton(if (step == sections.lastIndex) R.string.tutorial_done else R.string.tutorial_next) { _, _ ->
-                    if (step < sections.lastIndex) { step++; showStep() }
-                }
-                .setNegativeButton(R.string.tutorial_later, null)
-            if (step > 0) dialog.setNeutralButton(R.string.tutorial_back) { _, _ -> step--; showStep() }
-            dialog.show()
-        }
-        showStep()
+        if (isFinishing || isDestroyed || tutorialDialog?.isShowing == true) return
+        tutorialDialog = TutorialDialog.show(this) { tutorialDialog = null }
     }
 
     private fun labels(array: Int) = resources.getStringArray(array).toList()
@@ -927,7 +1058,6 @@ class MainActivity : AppCompatActivity() {
     )
 
     private fun buildSetup() {
-        if (!::setupList.isInitialized) return
         val a11y = LedAccessibilityService.instance != null || isA11yEnabled()
         val overlay = Settings.canDrawOverlays(this)
         val steps = mutableListOf<Step>()
@@ -980,16 +1110,24 @@ class MainActivity : AppCompatActivity() {
         val countable = steps.filter { it.counts }
         val done = countable.count { it.done }
         setupIncomplete = done < countable.size
-        setupProgress.text = if (!setupIncomplete) getString(R.string.setup_all_done)
-        else getString(R.string.setup_progress, done, countable.size)
-        setupBar.max = countable.size
-        setupBar.setProgressCompat(done, true)
         tabs.getTabAt(0)?.let { tab ->
             if (setupIncomplete) tab.orCreateBadge.apply {
                 backgroundColor = getColor(R.color.warn)
+                badgeTextColor = getColor(R.color.black)
                 number = countable.size - done
+                // Material 3 aligns badges to the anchor's edge: position the whole
+                // badge just above the end of the Setup label, not through its letters.
+                badgeGravity = com.google.android.material.badge.BadgeDrawable.TOP_END
+                verticalOffsetWithText = -dp(1)
+                horizontalOffsetWithText = dp(8)
             } else tab.removeBadge()
         }
+        // Setup may not have been inflated yet; its badge is still current.
+        if (!::setupList.isInitialized) return
+        setupProgress.text = if (!setupIncomplete) getString(R.string.setup_all_done)
+        else getString(R.string.setup_progress, done, countable.size)
+        setupBar.max = countable.size
+        setupBar.setProgressCompat(done, ValueAnimator.areAnimatorsEnabled())
 
         setupList.removeAllViews()
         // A row per step: tick = done, orange "Allow" = needed, chevron = optional.
@@ -1092,6 +1230,11 @@ class MainActivity : AppCompatActivity() {
         private const val DROP_PREVIEW_DP = 26f
         private const val UI_STATE = "ui_state"
         private const val KEY_REACH_OPEN = "reach_open"
+        private const val KEY_REACH_SCENE = "reach_scene"
+        private const val KEY_PAGE_TAB = "selected_tab"
+        private const val KEY_PAGE_SCROLL = "page_scroll"
+        private const val KEY_RENDERED_DARK = "rendered_dark"
+        private const val PAGE_COUNT = 7
         // Discrete changes replay the entrance; sliders just update the ring live while dragging.
         private val REPLAY_KEYS = setOf("style", "default_color", "multi_mode", "glow", "enabled", "rotate_ring")
     }

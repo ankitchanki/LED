@@ -8,4 +8,9 @@
         <item name="android:windowBlurBehindEnabled">true</item>
         <item name="android:windowBlurBehindRadius">28dp</item>
     </style>
+    <style name="ThemeOverlay.GlowLED.Tutorial" parent="ThemeOverlay.GlowLED.Dialog">
+        <item name="android:backgroundDimAmount">0.40</item>
+        <item name="android:windowBlurBehindEnabled">false</item>
+        <item name="android:windowBlurBehindRadius">0dp</item>
+    </style>
 </resources>

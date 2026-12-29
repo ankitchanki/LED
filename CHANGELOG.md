@@ -1,3 +1,23 @@
+# Glow LED v2.10.3
+
+## Notification handling and ColorOS
+- Improve reconciliation after dismissing notifications through Android. Delayed callbacks and leftover group summaries should no longer keep dismissed notification bubbles visible.
+- Release the screen-wake and lock-screen window flags promptly when leaving the notification display, allowing Android to resume its normal lock-screen behavior.
+- Two optional settings under **Screen off → Gestures** (both off by default, for use without Accessibility):
+  - **Single tap opens lock screen:** tap the blank area during an active notification to hand off to Android's native lock screen. Android controls the fingerprint icon and authentication.
+  - **Stay dark after last notification:** after the last notification is cleared, keep the display dark while waiting for Android to sleep, for up to 20 seconds. A tap exits this temporary screen, and a new notification can restore the indicator.
+
+## Interface improvements
+- Smoother theme transitions, tutorial and tab navigation.
+- More consistent camera-ring positioning through theme changes, and edge effects around the full display perimeter.
+- Better placement of the Setup badge so it does not cover its label.
+
+## Install or update
+- Already on the new-key v2.10.2? This version uses the same production package and is intended to install over it without uninstalling.
+- Upgrading from v2.10.1 or earlier? Follow the one-time signing-key migration instructions in the [v2.10.2 release notes](https://github.com/ankitchanki/LED/releases/tag/v2.10.2): back up settings first, verify the backup, uninstall the old app, install the new APK manually, then restore settings and regrant Android permissions.
+
+---
+
 # Glow LED v2.10.2
 
 ## Important: Back up first; uninstall and reinstall required

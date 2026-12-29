@@ -66,6 +66,20 @@ class LedView @JvmOverloads constructor(
     var useScreenCoords = true
         set(v) { field = v; dirty = true; invalidate() }
 
+    /** Only the in-app camera uses this: its window can move during theme transitions
+     * without a matching layout on this child. Service/AOD rendering keeps its normal FPS cap. */
+    var trackScreenOrigin = false
+    private val currentOrigin = IntArray(2)
+
+    fun syncScreenOrigin() {
+        if (!trackScreenOrigin || !useScreenCoords || dirty || !isAttachedToWindow) return
+        getLocationOnScreen(currentOrigin)
+        if (currentOrigin[0] != loc[0] || currentOrigin[1] != loc[1]) {
+            dirty = true
+            invalidate()
+        }
+    }
+
     /** Pixel offset applied by burn-in protection. */
     var shiftX = 0f
     var shiftY = 0f
@@ -515,8 +529,8 @@ class LedView @JvmOverloads constructor(
         dirty = false
         if (useScreenCoords) getLocationOnScreen(loc) else { loc[0] = 0; loc[1] = 0 }
         val g = geometry ?: return
-        cx = g.cx - loc[0]
-        cy = g.cy - loc[1]
+        cx = LedViewport.localCoordinate(g.cx, loc[0])
+        cy = LedViewport.localCoordinate(g.cy, loc[1])
         shapePath.reset()
         if (style.isEdge) {
             if (useScreenCoords) {
@@ -526,10 +540,19 @@ class LedView @JvmOverloads constructor(
                 screen.set(width, height)
             }
             val inset = thickness / 2f + 0.5f + (if (useScreenCoords) 0f else glowRadius())
-            rect.set(inset - loc[0], inset - loc[1], screen.x - inset - loc[0], screen.y - inset - loc[1])
-            val maxR = if (useScreenCoords) cornerRadius else min(cornerRadius, min(width, height) / 4f)
-            val r = max(0f, maxR - inset)
-            shapePath.addRoundRect(rect, r, r, Path.Direction.CW)
+            // On some phones the OS insets an overlay/window from the status bar.
+            // Drawing the physical-display top outside this view clipped that whole
+            // segment from both Edge Lighting and Edge Pulse. Use the drawable screen
+            // intersection instead, with a continuous closed perimeter.
+            val bounds = LedViewport.edgeBounds(
+                screen.x, screen.y, width, height, loc[0], loc[1], inset,
+            )
+            if (bounds != null) {
+                rect.set(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                val maxR = if (useScreenCoords) cornerRadius else min(cornerRadius, min(width, height) / 4f)
+                val r = min(max(0f, maxR - inset), min(rect.width(), rect.height()) / 2f)
+                shapePath.addRoundRect(rect, r, r, Path.Direction.CW)
+            }
         } else {
             buildShape(shapePath, 0f)
         }
@@ -573,6 +596,7 @@ class LedView @JvmOverloads constructor(
     private val isFilled get() = geometry?.shape == CutoutShape.DOT && !style.isEdge
 
     override fun onDraw(canvas: Canvas) {
+        if (trackScreenOrigin) syncScreenOrigin()
         if (dirty) rebuild()
         if (geometry == null || pathLength <= 0f) return
 

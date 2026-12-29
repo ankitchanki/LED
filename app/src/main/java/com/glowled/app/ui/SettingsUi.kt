@@ -460,8 +460,14 @@ class SettingsUi(private val context: Context, private val sp: SharedPreferences
         fun choose(v: String, from: View) {
             if (current() == v) return
             haptic(from)
+            // Leave the old palette and its selected chip consistent until AppCompat
+            // replaces the Activity. Same-effective-theme selections still refresh in place.
+            val recreation = key == "app_theme" && UiMotion.changesPalette(
+                v, !context.resources.getBoolean(R.bool.light_bars),
+                !context.applicationContext.resources.getBoolean(R.bool.light_bars),
+            )
             sp.edit().putString(key, v).apply()
-            refresh()
+            if (!recreation) refresh()
         }
         val v: View = if (labels.size <= SEGMENTS_MAX) {
             val box = LinearLayout(context).apply {

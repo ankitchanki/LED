@@ -1,0 +1,98 @@
+# OPTIONAL proposal only: do not add/push/dispatch before owner approves a remote build.
+# This workflow never creates a tag, modifies main, or creates/updates a GitHub Release.
+name: Glow LED production candidate review (no release)
+on:
+  push:
+    branches: [release/glowled-v2.10.3-review]
+    paths:
+      - '.github/workflows/release-review-only.yml'
+      - 'app/**'
+      - 'CHANGELOG.md'
+      - 'releases/README.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: glowled-production-review
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'ankitchanki/LED' && github.ref == 'refs/heads/release/glowled-v2.10.3-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test and lint production source
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug
+      - name: Sign the candidate using the existing production key
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.GLOWLED_KEYSTORE_BASE64 }}
+          GLOWLED_KEYSTORE_PASSWORD: ${{ secrets.GLOWLED_KEYSTORE_PASSWORD }}
+          GLOWLED_KEY_ALIAS: ${{ secrets.GLOWLED_KEY_ALIAS }}
+          GLOWLED_KEY_PASSWORD: ${{ secrets.GLOWLED_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64"
+          test -n "$GLOWLED_KEYSTORE_PASSWORD"
+          test -n "$GLOWLED_KEY_ALIAS"
+          test -n "$GLOWLED_KEY_PASSWORD"
+          umask 077
+          export GLOWLED_KEYSTORE="$RUNNER_TEMP/review-release.jks"
+          trap 'rm -f "$GLOWLED_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$GLOWLED_KEYSTORE"
+          ./gradlew --no-daemon assembleRelease lintRelease
+      - name: Verify production certificate and package
+        run: |
+          set -euo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -f "$APK"
+          mkdir -p review
+          cp "$APK" review/GlowLED-v2.10.3-review.apk
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee review/signature.txt
+          grep -Eq 'Verified using v[23] scheme .*: true' review/signature.txt
+          "$BT/zipalign" -c 4 "$APK"
+          CERTS=$(grep -F 'certificate SHA-256 digest:' review/signature.txt | awk '{print tolower($NF)}' | sort -u)
+          test "$CERTS" = '6e79a0bc79618c7068fc6a295620e21880ef526f2a55d88486a8eb9b53b38a37'
+          "$BT/aapt" dump badging "$APK" > review/badging.txt
+          grep -F "package: name='com.glowled.app'" review/badging.txt | grep -F "versionCode='36'" | grep -F "versionName='2.10.3'"
+          unzip -t "$APK" >/dev/null
+          (cd review && sha256sum *.apk > SHA256SUMS.txt)
+          git rev-parse HEAD > review/source-commit.txt
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          totals = [0,0,0,0]
+          files = list(Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml'))
+          assert files
+          for f in files:
+              root=ET.parse(f).getroot()
+              for i,k in enumerate(('tests','failures','errors','skipped')):
+                  totals[i] += int(root.get(k,0))
+          print(f'Tests: {totals[0]}, failures: {totals[1]}, errors: {totals[2]}, skipped: {totals[3]}')
+          assert totals[0] >= 43 and totals[1:] == [0,0,0]
+          Path('review/tests.txt').write_text(str(totals)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GlowLED-v2.10.3-production-review
+          path: review/
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: GlowLED-v2.10.3-review-reports
+          path: |
+            app/build/test-results/
+            app/build/reports/
+          retention-days: 7
+          if-no-files-found: ignore

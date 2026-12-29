@@ -78,6 +78,25 @@ object LedController {
     @Volatile
     var appInForeground = false
 
+    /** Retain preview ownership during an Activity replacement, but never indefinitely if
+     * the user backgrounds the app during a theme switch. The next onResume cancels it. */
+    private val finishPreviewHandoff = Runnable {
+        appInForeground = false
+        updateOverlay()
+    }
+
+    fun appPreviewResumed() {
+        main.removeCallbacks(finishPreviewHandoff)
+        appInForeground = true
+        updateOverlay()
+    }
+
+    fun appPreviewPaused(recreating: Boolean) {
+        main.removeCallbacks(finishPreviewHandoff)
+        if (recreating && appInForeground) main.postDelayed(finishPreviewHandoff, 900L)
+        else finishPreviewHandoff.run()
+    }
+
     /** Set when an AOD session ended (timeout / user) so we don't relight for the same notifications. */
     private var suppressed = false
     private var ourWakeUntil = 0L
@@ -111,7 +130,8 @@ object LedController {
         syncBatteryWatch()
         refreshAll()
     }
-    private val prefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+    private val prefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "app_theme") return@OnSharedPreferenceChangeListener
         main.removeCallbacks(prefsChanged)
         main.postDelayed(prefsChanged, 150)
     }
@@ -222,6 +242,7 @@ object LedController {
     /** Some ROMs report the screen as on for a moment after it went off; try again a bit later. */
     private fun startAfterScreenOff(retries: Int) {
         when {
+            suppressed -> Unit // user ended the earlier session while a wake callback was queued
             !isInteractive() -> startAod(pulse = false)
             retries > 0 -> main.postDelayed({ startAfterScreenOff(retries - 1) }, 700)
             else -> DebugLog.add("Skipped: screen came back on")
@@ -418,7 +439,10 @@ object LedController {
 
     fun onAodEnded(reason: EndReason) {
         aodVisible = false
-        if (reason != EndReason.CLEARED && reason != EndReason.SWITCH) suppressed = true
+        if (reason != EndReason.SWITCH) {
+            suppressed = true
+            ourWakeUntil = 0L
+        }
         if ((reason == EndReason.TIMEOUT || reason == EndReason.POCKET) && prefs.pulseIntervalMin > 0) {
             schedulePulse()
         }
